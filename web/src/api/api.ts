@@ -9,6 +9,8 @@ export const api = axios.create({
   },
 })
 
+import { useAuthStore } from '../store/authStore'
+
 // Request interceptor для добавления токена в Authorization header
 api.interceptors.request.use(
   (config) => {
@@ -19,6 +21,17 @@ api.interceptors.request.use(
     return config
   },
   (error) => {
+    return Promise.reject(error)
+  }
+)
+
+// Response interceptor для сброса авторизации при 401.
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error?.response?.status === 401) {
+      useAuthStore.getState().logout()
+    }
     return Promise.reject(error)
   }
 )
