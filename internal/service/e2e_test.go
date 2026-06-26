@@ -11,6 +11,11 @@ import (
 	"github.com/mioxin/kartg/internal/service"
 )
 
+var (
+	testCustomer = `Test Customer`
+	testSupplier = `Test Supplier`
+)
+
 // TestE2E_FullCartridgeLifecycle тестирует полный цикл жизни картриджа
 // Сценарий: Регистрация -> 5 циклов заправки -> Утилизация -> Проверка отчета
 func TestE2E_FullCartridgeLifecycle(t *testing.T) {
@@ -31,7 +36,7 @@ func TestE2E_FullCartridgeLifecycle(t *testing.T) {
 	ctx := context.Background()
 	cartridgeRepo := service.NewGORMRepository(db)
 	cartridgeSvc := service.NewCartridgeServiceServer(cartridgeRepo)
-	operationSvc := service.NewOperationServiceServer(db)
+	operationSvc := service.NewOperationServiceServer(db, testCustomer, testSupplier)
 	analyticsSvc := service.NewAnalyticsServiceServer(db)
 
 	cartridgeID := "E2E-TEST-001"
@@ -189,7 +194,7 @@ func TestE2E_DatabaseIntegrity(t *testing.T) {
 	ctx := context.Background()
 	cartridgeRepo := service.NewGORMRepository(db)
 	cartridgeSvc := service.NewCartridgeServiceServer(cartridgeRepo)
-	operationSvc := service.NewOperationServiceServer(db)
+	operationSvc := service.NewOperationServiceServer(db, testCustomer, testSupplier)
 
 	// Создаем картридж
 	_, err = cartridgeSvc.RegisterCartridge(ctx, &proto.RegisterCartridgeRequest{

@@ -365,12 +365,14 @@ func fromProtoStatus(s proto.CartridgeStatus) models.CartridgeStatus {
 // OperationServiceServer реализует сервис операций
 type OperationServiceServer struct {
 	proto.UnimplementedOperationServiceServer
-	db *gorm.DB
+	db       *gorm.DB
+	customer string
+	supplier string
 }
 
 // NewOperationServiceServer создает новый сервис операций
-func NewOperationServiceServer(db *gorm.DB) *OperationServiceServer {
-	return &OperationServiceServer{db: db}
+func NewOperationServiceServer(db *gorm.DB, customer, supplier string) *OperationServiceServer {
+	return &OperationServiceServer{db: db, customer: customer, supplier: supplier}
 }
 
 // SendToRefill отправляет картридж на заправку
@@ -593,7 +595,7 @@ func (s *OperationServiceServer) GenerateAct(ctx context.Context, req *proto.Gen
 		return nil, status.Errorf(codes.Internal, "ошибка при получении даты отправки: %v", err)
 	}
 
-	content := generateActHTML(cartridges, latestSend.Timestamp.Format("02.01.2006"))
+	content := generateActHTML(cartridges, latestSend.Timestamp.Format("02.01.2006"), s.customer, s.supplier)
 
 	return &wrapperspb.BytesValue{Value: []byte(content)}, nil
 }

@@ -34,8 +34,8 @@ th { background-color: #f5f5f5; }
 
 <h1>Акт выдачи картриджей на заправку</h1>
 
-<p>Филиал АО "Kaspi Bank" в г. Петропавловск выдал на заправку</p>
-<p>в ТОО "Петроком Центр" следующие картриджи:</p>
+<p>{{.Customer}} выдал на заправку</p>
+<p>в {{.Supplier}} следующие картриджи:</p>
 
 <table>
 <thead>
@@ -86,6 +86,8 @@ type ActData struct {
 	TotalCount    int
 	TypeBreakdown []TypeBreakdown
 	Date          string
+	Customer      string
+	Supplier      string
 }
 
 var actTemplate *template.Template
@@ -100,7 +102,7 @@ func init() {
 	actTemplate = template.Must(template.New("act").Funcs(funcMap).Parse(actTemplateText))
 }
 
-func generateActHTML(cartridges []models.Cartridge, date string) string {
+func generateActHTML(cartridges []models.Cartridge, date, customer, supplier string) string {
 	// Подсчёт по типам
 	typeCount := make(map[string]int)
 	for _, c := range cartridges {
@@ -131,6 +133,8 @@ func generateActHTML(cartridges []models.Cartridge, date string) string {
 		TotalCount:    len(cartridges),
 		TypeBreakdown: typeBreakdown,
 		Date:          date,
+		Customer:      customer,
+		Supplier:      supplier,
 	}
 
 	var buf bytes.Buffer

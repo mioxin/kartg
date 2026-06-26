@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/reflection"
 	"gorm.io/gorm"
 
+	"github.com/joho/godotenv"
 	"github.com/mioxin/kartg/api/proto"
 	"github.com/mioxin/kartg/internal/database"
 	"github.com/mioxin/kartg/internal/gateway"
@@ -37,6 +38,8 @@ type Config struct {
 	JWTSecret     string
 	AdminPassword string
 	Lang          string
+	Customer      string
+	Supplier      string
 }
 
 // loadConfig загружает конфигурацию из флагов и переменных окружения
@@ -74,6 +77,8 @@ func loadConfig() *Config {
 	logLevel := fs.String("log-level", getEnv("LOG_LEVEL", "info"), i18n.TR(i18n.Language(cmdLang), "cli.flag.log_level", nil))
 	jwtSecret := fs.String("jwt-secret", getEnv("JWT_SECRET", ""), i18n.TR(i18n.Language(cmdLang), "cli.flag.jwt_secret", nil))
 	adminPassword := fs.String("admin-password", getEnv("ADMIN_PASSWORD", ""), i18n.TR(i18n.Language(cmdLang), "cli.flag.admin_password", nil))
+	customer := fs.String("customer", getEnv("CUSTOMER", `DEFAULT CUSTOMER`), i18n.TR(i18n.Language(cmdLang), "cli.flag.customer", nil))
+	supplier := fs.String("supplier", getEnv("SUPPLIER", `DEFAULT SUPPLIER`), i18n.TR(i18n.Language(cmdLang), "cli.flag.supplier", nil))
 
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "Error parsing flags: %v\n", err)
@@ -94,6 +99,8 @@ func loadConfig() *Config {
 		JWTSecret:     *jwtSecret,
 		AdminPassword: *adminPassword,
 		Lang:          actualLang,
+		Customer:      *customer,
+		Supplier:      *supplier,
 	}
 }
 
@@ -268,7 +275,7 @@ func runServers(ctx context.Context, cfg *Config, db *gorm.DB) (<-chan error, <-
 
 	// Регистрируем сервисы
 	proto.RegisterCartridgeServiceServer(grpcServer, service.NewCartridgeServiceServer(cartridgeRepo))
-	proto.RegisterOperationServiceServer(grpcServer, service.NewOperationServiceServer(db))
+	proto.RegisterOperationServiceServer(grpcServer, service.NewOperationServiceServer(db, cfg.Customer, cfg.Supplier))
 	proto.RegisterAnalyticsServiceServer(grpcServer, service.NewAnalyticsServiceServer(db))
 	proto.RegisterHealthServiceServer(grpcServer, service.NewHealthServiceServer())
 	proto.RegisterAuthServiceServer(grpcServer, authService)
@@ -372,6 +379,13 @@ func main() {
 	// Инициализация локализатора (должна быть до loadConfig)
 	if err := i18n.InitLocalizer(); err != nil {
 		log.Fatalf("Ошибка инициализации локализатора: %v", err)
+	}
+
+	// Попытка загрузить переменные из .env (не фейлим при отсутствии)
+	if err := godotenv.Load(); err == nil {
+		slog.Info("Loaded .env file")
+	} else {
+		slog.Info("No .env file loaded")
 	}
 
 	// Загрузка конфигурации

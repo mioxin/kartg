@@ -1,4 +1,4 @@
-.PHONY: gen clean build run start stop restart web web-dev
+.PHONY: gen clean build run start stop restart web web-dev up
 
 # Пути
 PROTOC := protoc
@@ -31,7 +31,7 @@ build:
 # ==================== Запуск ====================
 
 # Запуск бэкенд сервера (в фоне)
-start: build
+run-back-bg: build
 	@echo "Запуск сервера kartg..."
 	export JWT_SECRET=ваш_секретный_ключ && export ADMIN_PASSWORD="123" && nohup ./kartg-server > kartg.log 2>&1 &
 	@sleep 2
@@ -40,7 +40,7 @@ start: build
 	@echo "Лог: kartg.log"
 
 # Запуск бэкенд сервера (в интерактивном режиме)
-run: build
+run-back: build
 	@echo "Запуск сервера kartg..."
 	export JWT_SECRET=ваш_секретный_ключ && export ADMIN_PASSWORD="123" && ./kartg-server
 
@@ -162,3 +162,11 @@ docker-rebuild:
 	docker-compose down
 	docker-compose build --no-cache
 	docker-compose up -d
+
+# =================== start ksrtg =================
+
+up:
+	@echo "Запуск сервера kartg..."
+	export JWT_SECRET=ваш_секретный_ключ && export ADMIN_PASSWORD="123" && nohup ./kartg-server > kartg.log 2>&1 &
+	@sleep 2
+	make web
