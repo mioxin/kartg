@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -382,10 +383,16 @@ func main() {
 	}
 
 	// Попытка загрузить переменные из .env (не фейлим при отсутствии)
-	if err := godotenv.Load(); err == nil {
-		slog.Info("Loaded .env file")
+	cwd, err := os.Getwd()
+	if err != nil {
+		slog.Warn("Не удалось определить рабочую директорию", "error", err)
 	} else {
-		slog.Info("No .env file loaded")
+		dotenvPath := filepath.Join(cwd, ".env")
+		if err := godotenv.Load(dotenvPath); err == nil {
+			slog.Info("Loaded .env file", "path", dotenvPath)
+		} else {
+			slog.Info("No .env file loaded", "path", dotenvPath, "error", err)
+		}
 	}
 
 	// Загрузка конфигурации

@@ -33,16 +33,18 @@ build:
 # Запуск бэкенд сервера (в фоне)
 run-back-bg: build
 	@echo "Запуск сервера kartg..."
-	export JWT_SECRET=ваш_секретный_ключ && export ADMIN_PASSWORD="123" && nohup ./kartg-server > kartg.log 2>&1 &
+# 	export JWT_SECRET=ваш_секретный_ключ && export ADMIN_PASSWORD="123" && 
+	nohup ./kartg-server > kartg.log 2>&1 &
 	@sleep 2
-	@echo "Сервер запущен на http://localhost:8080"
-	@echo "gRPC на localhost:50051"
+	@echo "Сервер запущен на http://localhost:$(HTTP_PORT)"
+	@echo "gRPC на localhost:$(GRPC_PORT)"
 	@echo "Лог: kartg.log"
 
 # Запуск бэкенд сервера (в интерактивном режиме)
 run-back: build
 	@echo "Запуск сервера kartg..."
-	export JWT_SECRET=ваш_секретный_ключ && export ADMIN_PASSWORD="123" && ./kartg-server
+# 	export JWT_SECRET=ваш_секретный_ключ && export ADMIN_PASSWORD="123" && 
+	./kartg-server
 
 # Остановка бэкенд сервера
 stop:
@@ -167,6 +169,6 @@ docker-rebuild:
 
 up:
 	@echo "Запуск сервера kartg..."
-	export JWT_SECRET=ваш_секретный_ключ && export ADMIN_PASSWORD="123" && nohup ./kartg-server > kartg.log 2>&1 &
+	nohup ./kartg-server > kartg.log 2>&1 &
 	@sleep 2
 	make web
