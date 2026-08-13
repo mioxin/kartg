@@ -234,8 +234,9 @@ service AnalyticsService {
 
 // Health check
 service HealthService {
+  // check the health of the service. It must return statuscode 200 if the service is healthy, otherwise it should return an error code.
   rpc Check(google.protobuf.Empty) returns (google.protobuf.Empty) {
-    option (google.api.http) = {get: "/api/v1/health"};
+    option (google.api.http) = {get: "/health"};
   }
 }
 

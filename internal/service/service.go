@@ -101,7 +101,7 @@ func (r *GORMRepository) Register(id, model string) (*models.Cartridge, error) {
 
 			modelResult := tx.Where("name = ?", model).First(&cartridgeModel)
 
-			if modelResult.Error == gorm.ErrRecordNotFound {
+			if errors.Is(gorm.ErrRecordNotFound, modelResult.Error) {
 				// Создаем новую модель
 				cartridgeModel = models.CartridgeModel{
 					Name:       model,
@@ -113,7 +113,7 @@ func (r *GORMRepository) Register(id, model string) (*models.Cartridge, error) {
 					return fmt.Errorf("ошибка при создании модели: %w", err)
 				}
 				slog.Info("Создана новая модель в справочнике", "name", model)
-			} else if modelResult.Error == nil {
+			} else {
 				// Обновляем счетчик использования
 				tx.Model(&cartridgeModel).Updates(map[string]interface{}{
 					"usage_count":  gorm.Expr("usage_count + 1"),
