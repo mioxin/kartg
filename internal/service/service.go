@@ -28,6 +28,7 @@ type CartridgeStats struct {
 	Model           string
 	RefillsInPeriod int
 	TotalRefills    int
+	Retired         bool
 }
 
 // CartridgeRepository определяет интерфейс для работы с картриджами
@@ -737,6 +738,7 @@ func (s *AnalyticsServiceServer) ExportRefillsStats(ctx context.Context, req *pr
 		if err := s.db.First(&cartridge, "id = ?", id).Error; err == nil {
 			stats.Model = cartridge.Model
 			stats.TotalRefills = cartridge.TotalRefills
+			stats.Retired = cartridge.Status == models.CartridgeStatusRetired
 		}
 	}
 
@@ -786,17 +788,23 @@ func (s *AnalyticsServiceServer) exportRefillsCSV(transactions []models.Transact
 	}
 
 	// === Таблица 2: Статистика по картриджам ===
-	if err := writeCSVHeader(writer, []string{"№ п/п", "ID картриджа", "Тип картриджа", "Заправок за период", "Заправок с начала регистрации"}); err != nil {
+	if err := writeCSVHeader(writer, []string{"№ п/п", "ID картриджа", "Тип картриджа", "Заправок за период", "Заправок с начала регистрации", "Утилизирован"}); err != nil {
 		return []byte{}
 	}
 
 	for i, stats := range statsSlice {
+		retiredValue := "Нет"
+		if stats.Retired {
+			retiredValue = "Да"
+		}
+
 		if err := writeCSVRow(writer, []string{
 			fmt.Sprintf("%d", i+1),
 			stats.CartridgeID,
 			stats.Model,
 			fmt.Sprintf("%d", stats.RefillsInPeriod),
 			fmt.Sprintf("%d", stats.TotalRefills),
+			retiredValue,
 		}); err != nil {
 			return []byte{}
 		}
@@ -843,24 +851,30 @@ func (s *AnalyticsServiceServer) exportRefillsTXT(transactions []models.Transact
 	buf.WriteString("\n")
 
 	// === Таблица 2: Статистика по картриджам ===
-	buf.WriteString(fmt.Sprintf("%-6s %-25s %-20s %-20s %s\n", "№ п/п", "ID картриджа", "Тип картриджа", "Заправок за период", "Заправок всего"))
-	buf.WriteString(strings.Repeat("-", 95) + "\n")
+	buf.WriteString(fmt.Sprintf("%-6s %-25s %-20s %-20s %-15s %s\n", "№ п/п", "ID картриджа", "Тип картриджа", "Заправок за период", "Заправок всего", "Утилизирован"))
+	buf.WriteString(strings.Repeat("-", 110) + "\n")
 
 	totalPeriod := 0
 	totalAll := 0
 
 	for i, stats := range statsSlice {
-		writeTXTTableRow(&buf, "%-6d %-25s %-20s %-20d %d\n",
+		retiredValue := "Нет"
+		if stats.Retired {
+			retiredValue = "Да"
+		}
+
+		writeTXTTableRow(&buf, "%-6d %-25s %-20s %-20d %-15d %s\n",
 			i+1,
 			stats.CartridgeID,
 			stats.Model,
 			stats.RefillsInPeriod,
-			stats.TotalRefills)
+			stats.TotalRefills,
+			retiredValue)
 		totalPeriod += stats.RefillsInPeriod
 		totalAll += stats.TotalRefills
 	}
 
-	buf.WriteString(strings.Repeat("-", 95) + "\n")
+	buf.WriteString(strings.Repeat("-", 110) + "\n")
 	writeTXTFooter(&buf, "==============================", fmt.Sprintf("Итого картриджей: %d, заправок за период: %d, всего заправок: %d", len(statsSlice), totalPeriod, totalAll))
 
 	return buf.Bytes()

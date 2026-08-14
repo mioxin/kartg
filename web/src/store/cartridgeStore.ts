@@ -136,7 +136,10 @@ export const useCartridgeStore = create<CartridgeState>((set, get) => ({
       const cartridge = await operationApi.retire(cartridgeId, comment)
       set({ loading: false })
       get().addToast(`Картридж ${cartridgeId} утилизирован`, 'success')
-      get().fetchCartridges(1, 50, '', '')
+      await Promise.all([
+        get().fetchCartridges(1, 1000, '', ''),
+        get().fetchGlobalStats(),
+      ])
       return cartridge
     } catch (err: any) {
       const message = err.message || 'Ошибка при утилизации'

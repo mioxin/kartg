@@ -1,6 +1,7 @@
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import { useCartridgeStore } from '../store/cartridgeStore'
 import { analyticsApi, downloadFile } from '../api/api'
+import { buildRetiredChartsByModel } from '../utils/retiredCharts'
 
 // Форматирование даты в YYYY-MM-DD
 const formatDate = (date: Date): string => {
@@ -28,16 +29,32 @@ const getEndOfDayISOString = (dateString: string): string => {
 }
 
 export const AnalyticsPage: React.FC = () => {
-  const { globalStats, fetchGlobalStats } = useCartridgeStore()
+  const { cartridges, globalStats, fetchGlobalStats, fetchCartridges } = useCartridgeStore()
   const [refillsStats, setRefillsStats] = useState<{ totalRefills: number; uniqueCartridges: number } | null>(null)
   const [periodStart, setPeriodStart] = useState(getStartOfMonth)
   const [periodEnd, setPeriodEnd] = useState(getToday)
   const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState<'csv' | 'txt' | null>(null)
 
+  const retiredChartsByModel = useMemo(
+    () => buildRetiredChartsByModel(cartridges),
+    [cartridges]
+  )
+
+  const maxYAcrossCharts = useMemo(() => {
+    let max = 0
+    for (const chart of retiredChartsByModel) {
+      for (const bucket of chart.buckets) {
+        if (bucket.y > max) max = bucket.y
+      }
+    }
+    return max || 1
+  }, [retiredChartsByModel])
+
   React.useEffect(() => {
     fetchGlobalStats()
-  }, [fetchGlobalStats])
+    fetchCartridges(1, 1000, '', '')
+  }, [fetchGlobalStats, fetchCartridges])
 
   const handleLoadStats = async () => {
     if (!periodStart || !periodEnd) return
@@ -177,6 +194,60 @@ export const AnalyticsPage: React.FC = () => {
             </div>
           </div>
         </div>
+      </div>
+
+      <div className="mb-8 bg-white shadow rounded-lg p-6">
+        <h3 className="text-lg font-medium text-gray-900 mb-6">
+          Распределение утилизированных картриджей по типам
+        </h3>
+
+        {retiredChartsByModel.length === 0 ? (
+          <p className="text-sm text-gray-500">
+            Пока нет утилизированных картриджей.
+          </p>
+        ) : (
+          <div className="space-y-8">
+            {retiredChartsByModel.map((chart) => (
+              <div key={chart.model} className="border rounded-lg p-4 bg-gray-50">
+                <h4 className="text-base font-semibold text-gray-800 mb-4">
+                  Количество заправок до утилизации для картриджей типа {chart.model}
+                </h4>
+
+                <div className="flex items-center gap-2">
+                  <div className="w-6 text-right text-[10px] text-gray-500 origin-left -rotate-90 whitespace-nowrap">
+                    Кол-во картриджей
+                  </div>
+
+                  <div className="flex-1">
+                    <div className="h-48 flex items-end gap-3 border-l border-b border-gray-200 px-4 pt-4">
+                      {chart.buckets.map((bucket) => {
+                        const height = Math.max((bucket.y / maxYAcrossCharts) * 100, 10)
+
+                        return (
+                          <div
+                            key={`${chart.model}-${bucket.x}`}
+                            className="flex-1 flex flex-col items-center justify-end h-full"
+                          >
+                            <span className="text-xs text-gray-500 mb-1">{bucket.y}</span>
+                            <div
+                              className="w-full max-w-12 bg-red-500 rounded-t-md"
+                              style={{ height: `${height}%` }}
+                              title={`${bucket.x} заправок: ${bucket.y} картриджа`}
+                            />
+                            <span className="text-xs text-gray-600 mt-2">{bucket.x}</span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                    <div className="mt-2 text-center text-xs text-gray-500">
+                      Кол-во заправок
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
