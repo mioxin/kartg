@@ -128,7 +128,7 @@ func (r *GORMRepository) Register(id, model string) (*models.Cartridge, error) {
 			ID:          uuid.New().String(),
 			CartridgeID: cartridge.ID,
 			Type:        models.OperationTypeRegistration,
-			Timestamp:   time.Now(),
+			Timestamp:   time.Now().UTC(),
 			Comment:     "Регистрация картриджа",
 		}
 		return tx.Create(&transaction).Error
@@ -412,7 +412,7 @@ func (s *OperationServiceServer) SendToRefill(ctx context.Context, req *proto.Se
 			ID:          uuid.New().String(),
 			CartridgeID: cartridge.ID,
 			Type:        models.OperationTypeSendToRefill,
-			Timestamp:   time.Now(),
+			Timestamp:   time.Now().UTC(),
 			Comment:     req.Comment,
 		}
 		return tx.Create(&transaction).Error
@@ -466,7 +466,7 @@ func (s *OperationServiceServer) ReceiveFromRefill(ctx context.Context, req *pro
 			ID:          uuid.New().String(),
 			CartridgeID: cartridge.ID,
 			Type:        models.OperationTypeReceiveFromRefill,
-			Timestamp:   time.Now(),
+			Timestamp:   time.Now().UTC(),
 			Comment:     req.Comment,
 		}
 		return tx.Create(&transaction).Error
@@ -644,8 +644,8 @@ func (s *AnalyticsServiceServer) GetRefillsStats(ctx context.Context, req *proto
 	var count int64
 	var uniqueCartridges int64
 
-	startTime := req.PeriodStart.AsTime().Local()
-	endTime := req.PeriodEnd.AsTime().Local()
+	startTime := req.PeriodStart.AsTime().UTC()
+	endTime := req.PeriodEnd.AsTime().UTC()
 
 	// Считаем количество операций приема с заправки
 	countQuery := s.db.Model(&models.Transaction{}).
@@ -700,8 +700,8 @@ func (s *AnalyticsServiceServer) GetGlobalStats(ctx context.Context, req *proto.
 
 // ExportRefillsStats экспортирует статистику заправок в CSV или TXT формате
 func (s *AnalyticsServiceServer) ExportRefillsStats(ctx context.Context, req *proto.ExportRefillsStatsRequest) (*wrapperspb.BytesValue, error) {
-	startTime := req.PeriodStart.AsTime()
-	endTime := req.PeriodEnd.AsTime()
+	startTime := req.PeriodStart.AsTime().UTC()
+	endTime := req.PeriodEnd.AsTime().UTC()
 	format := strings.ToLower(req.Format)
 	if format == "" {
 		format = "csv"
@@ -742,7 +742,6 @@ func (s *AnalyticsServiceServer) ExportRefillsStats(ctx context.Context, req *pr
 		}
 	}
 
-	// Преобразуем в слайс для сохранения порядка
 	statsSlice := make([]CartridgeStats, 0, len(cartridgeRefills))
 	for _, stats := range cartridgeRefills {
 		statsSlice = append(statsSlice, *stats)
@@ -751,51 +750,42 @@ func (s *AnalyticsServiceServer) ExportRefillsStats(ctx context.Context, req *pr
 	// Генерируем контент в зависимости от формата
 	var content []byte
 	if format == "csv" {
-		content = s.exportRefillsCSV(transactions, statsSlice)
+		content = s.exportRefillsCSV(transactions, statsSlice, startTime, endTime)
 	} else {
-		content = s.exportRefillsTXT(transactions, statsSlice)
+		content = s.exportRefillsTXT(transactions, statsSlice, startTime, endTime)
 	}
 
 	return &wrapperspb.BytesValue{Value: content}, nil
 }
 
 // exportRefillsCSV экспортирует данные в CSV формате
-func (s *AnalyticsServiceServer) exportRefillsCSV(transactions []models.Transaction, statsSlice []CartridgeStats) []byte {
+func (s *AnalyticsServiceServer) exportRefillsCSV(transactions []models.Transaction, statsSlice []CartridgeStats, startTime, endTime time.Time) []byte {
 	var buf bytes.Buffer
 	writer := csv.NewWriter(&buf)
 	writer.Comma = ';' // Используем точку с запятой для совместимости с Excel
 
-	// === Таблица 1: Детализация транзакций ===
-	if err := writeCSVHeader(writer, []string{"№ п/п", "ID транзакции", "ID картриджа", "Дата", "Комментарий"}); err != nil {
-		return []byte{}
-	}
-
-	for i, t := range transactions {
-		if err := writeCSVRow(writer, []string{
-			fmt.Sprintf("%d", i+1),
-			t.ID,
-			t.CartridgeID,
-			t.Timestamp.Format("2006-01-02 15:04:05"),
-			t.Comment,
-		}); err != nil {
+	if len(statsSlice) == 0 {
+		if err := writeCSVHeader(writer, []string{"Период", "Статус"}); err != nil {
 			return []byte{}
 		}
+		if err := writeCSVRow(writer, []string{fmt.Sprintf("за период %s - %s", startTime.Format("2006-01-02"), endTime.Format("2006-01-02")), "данных нет"}); err != nil {
+			return []byte{}
+		}
+		writer.Flush()
+		return buf.Bytes()
 	}
 
-	// Пустая строка-разделитель
-	if err := writer.Write([]string{""}); err != nil {
-		return []byte{}
-	}
-
-	// === Таблица 2: Статистика по картриджам ===
+	// === Таблица: Статистика по картриджам ===
 	if err := writeCSVHeader(writer, []string{"№ п/п", "ID картриджа", "Тип картриджа", "Заправок за период", "Заправок с начала регистрации", "Утилизирован"}); err != nil {
 		return []byte{}
 	}
 
+	retiredCount := 0
 	for i, stats := range statsSlice {
-		retiredValue := "Нет"
+		retiredValue := ""
 		if stats.Retired {
 			retiredValue = "Да"
+			retiredCount++
 		}
 
 		if err := writeCSVRow(writer, []string{
@@ -810,57 +800,46 @@ func (s *AnalyticsServiceServer) exportRefillsCSV(transactions []models.Transact
 		}
 	}
 
+	if err := writeCSVRow(writer, []string{"", "", "Итого", "", "", fmt.Sprintf("%d", retiredCount)}); err != nil {
+		return []byte{}
+	}
+
 	writer.Flush()
 	return buf.Bytes()
 }
 
 // exportRefillsTXT экспортирует данные в текстовом формате
-func (s *AnalyticsServiceServer) exportRefillsTXT(transactions []models.Transaction, statsSlice []CartridgeStats) []byte {
+func (s *AnalyticsServiceServer) exportRefillsTXT(transactions []models.Transaction, statsSlice []CartridgeStats, startTime, endTime time.Time) []byte {
 	var buf bytes.Buffer
 
-	// === Таблица 1: Детализация транзакций ===
 	writeTXTHeader(&buf, "Отчет по заправкам картриджей", "==============================")
 
-	// Период
+	if len(statsSlice) == 0 {
+		buf.WriteString(fmt.Sprintf("за период %s - %s данных нет\n\n", startTime.Format("2006-01-02"), endTime.Format("2006-01-02")))
+		return buf.Bytes()
+	}
+
 	if len(transactions) > 0 {
 		buf.WriteString(fmt.Sprintf("Период: %s - %s\n\n",
 			transactions[0].Timestamp.Format("2006-01-02"),
 			transactions[len(transactions)-1].Timestamp.Format("2006-01-02")))
 	}
 
-	buf.WriteString(fmt.Sprintf("%-6s %-40s %-20s %-25s %s\n", "№ п/п", "ID транзакции", "ID картриджа", "Дата", "Комментарий"))
-	buf.WriteString(strings.Repeat("-", 115) + "\n")
-
-	for i, t := range transactions {
-		comment := t.Comment
-		if len(comment) > 20 {
-			comment = comment[:20] + "..."
-		}
-		writeTXTTableRow(&buf, "%-6d %-40s %-20s %-25s %s\n",
-			i+1,
-			t.ID,
-			t.CartridgeID,
-			t.Timestamp.Format("2006-01-02 15:04:05"),
-			comment)
-	}
-
-	buf.WriteString(strings.Repeat("-", 115) + "\n")
-	buf.WriteString(fmt.Sprintf("\nВсего заправок: %d\n\n", len(transactions)))
-
-	// === Разделитель ===
 	buf.WriteString("\n")
 
-	// === Таблица 2: Статистика по картриджам ===
+	// === Таблица: Статистика по картриджам ===
 	buf.WriteString(fmt.Sprintf("%-6s %-25s %-20s %-20s %-15s %s\n", "№ п/п", "ID картриджа", "Тип картриджа", "Заправок за период", "Заправок всего", "Утилизирован"))
 	buf.WriteString(strings.Repeat("-", 110) + "\n")
 
 	totalPeriod := 0
 	totalAll := 0
+	retiredCount := 0
 
 	for i, stats := range statsSlice {
-		retiredValue := "Нет"
+		retiredValue := ""
 		if stats.Retired {
 			retiredValue = "Да"
+			retiredCount++
 		}
 
 		writeTXTTableRow(&buf, "%-6d %-25s %-20s %-20d %-15d %s\n",
@@ -875,7 +854,7 @@ func (s *AnalyticsServiceServer) exportRefillsTXT(transactions []models.Transact
 	}
 
 	buf.WriteString(strings.Repeat("-", 110) + "\n")
-	writeTXTFooter(&buf, "==============================", fmt.Sprintf("Итого картриджей: %d, заправок за период: %d, всего заправок: %d", len(statsSlice), totalPeriod, totalAll))
+	writeTXTFooter(&buf, "==============================", fmt.Sprintf("Итого картриджей: %d, заправок за период: %d, всего заправок: %d, утилизировано: %d", len(statsSlice), totalPeriod, totalAll, retiredCount))
 
 	return buf.Bytes()
 }

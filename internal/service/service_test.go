@@ -556,6 +556,40 @@ func TestAnalyticsService_ExportRefillsStats(t *testing.T) {
 	}
 }
 
+func TestAnalyticsService_ExportRefillsStats_EmptyPeriodShowsNoDataMessage(t *testing.T) {
+	setupTestDB(t)
+	defer teardownTestDB(t)
+
+	cartridgeRepo := NewGORMRepository(testDB)
+	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo)
+	ctx := context.Background()
+
+	_, err := cartridgeSvc.RegisterCartridge(ctx, &proto.RegisterCartridgeRequest{Id: "EMPTY-EXPORT-001", Model: "HP 85A"})
+	if err != nil {
+		t.Fatalf("Не удалось зарегистрировать картридж: %v", err)
+	}
+
+	start := time.Now().AddDate(1, 0, 0)
+	end := time.Now().AddDate(1, 0, 1)
+
+	resp, err := NewAnalyticsServiceServer(testDB).ExportRefillsStats(ctx, &proto.ExportRefillsStatsRequest{
+		PeriodStart: timestamppb.New(start),
+		PeriodEnd:   timestamppb.New(end),
+		Format:      "csv",
+	})
+	if err != nil {
+		t.Fatalf("Не удалось экспортировать статистику: %v", err)
+	}
+
+	content := string(resp.Value)
+	if !contains(content, "за период") || !contains(content, "данных нет") {
+		t.Fatalf("Ожидалось сообщение про отсутствие данных за период, получено: %s", content)
+	}
+	if contains(content, "EMPTY-EXPORT-001") {
+		t.Fatalf("Не ожидалось, что пустой период покажет картриджи, получено: %s", content)
+	}
+}
+
 func TestOperationService_ExportCartridgeHistory(t *testing.T) {
 	setupTestDB(t)
 	defer teardownTestDB(t)

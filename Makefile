@@ -165,9 +165,13 @@ docker-rebuild:
 	docker-compose build --no-cache
 	docker-compose up -d
 
+#==================== build all ===================
+build-all: gen build web-build
+	@echo "Сборка завершена!"
+	
 # =================== start ksrtg =================
 
-up:
+start:
 	@echo "Запуск сервера kartg..."
 	nohup ./kartg-server > kartg.log 2>&1 &
 	@sleep 2

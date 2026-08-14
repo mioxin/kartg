@@ -11,15 +11,22 @@ const formatDate = (date: Date): string => {
   return `${year}-${month}-${day}`
 }
 
-// Получение начальной даты текущего месяца
-const getStartOfMonth = (): string => {
-  const now = new Date()
-  return formatDate(new Date(now.getFullYear(), now.getMonth(), 1))
-}
+const getDefaultPeriod = (dates: Date[] = []): { start: string; end: string } => {
+  if (dates.length === 0) {
+    const today = new Date()
+    return {
+      start: formatDate(today),
+      end: formatDate(today),
+    }
+  }
 
-// Получение текущей даты
-const getToday = (): string => {
-  return formatDate(new Date())
+  const earliest = new Date(Math.min(...dates.map((date) => date.getTime())))
+  const latest = new Date(Math.max(...dates.map((date) => date.getTime())))
+
+  return {
+    start: formatDate(earliest),
+    end: formatDate(latest),
+  }
 }
 
 const getEndOfDayISOString = (dateString: string): string => {
@@ -31,8 +38,8 @@ const getEndOfDayISOString = (dateString: string): string => {
 export const AnalyticsPage: React.FC = () => {
   const { cartridges, globalStats, fetchGlobalStats, fetchCartridges } = useCartridgeStore()
   const [refillsStats, setRefillsStats] = useState<{ totalRefills: number; uniqueCartridges: number } | null>(null)
-  const [periodStart, setPeriodStart] = useState(getStartOfMonth)
-  const [periodEnd, setPeriodEnd] = useState(getToday)
+  const [periodStart, setPeriodStart] = useState('')
+  const [periodEnd, setPeriodEnd] = useState('')
   const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState<'csv' | 'txt' | null>(null)
 
@@ -55,6 +62,18 @@ export const AnalyticsPage: React.FC = () => {
     fetchGlobalStats()
     fetchCartridges(1, 1000, '', '')
   }, [fetchGlobalStats, fetchCartridges])
+
+  React.useEffect(() => {
+    const dates = cartridges
+      .map((cartridge) => new Date(cartridge.createdAt))
+      .filter((date) => !Number.isNaN(date.getTime()))
+
+    if (dates.length > 0) {
+      const defaultPeriod = getDefaultPeriod(dates)
+      setPeriodStart((current) => current || defaultPeriod.start)
+      setPeriodEnd((current) => current || defaultPeriod.end)
+    }
+  }, [cartridges])
 
   const handleLoadStats = async () => {
     if (!periodStart || !periodEnd) return
@@ -206,20 +225,23 @@ export const AnalyticsPage: React.FC = () => {
             Пока нет утилизированных картриджей.
           </p>
         ) : (
-          <div className="space-y-8">
+          <div className="flex gap-4 overflow-x-auto pb-2">
             {retiredChartsByModel.map((chart) => (
-              <div key={chart.model} className="border rounded-lg p-4 bg-gray-50">
-                <h4 className="text-base font-semibold text-gray-800 mb-4">
+              <div
+                key={chart.model}
+                className="min-w-[280px] flex-1 max-w-[340px] border rounded-lg p-3 bg-gray-50 shrink-0"
+              >
+                <h4 className="text-sm font-semibold text-gray-800 mb-3 leading-snug">
                   Количество заправок до утилизации для картриджей типа {chart.model}
                 </h4>
 
                 <div className="flex items-center gap-2">
-                  <div className="w-6 text-right text-[10px] text-gray-500 origin-left -rotate-90 whitespace-nowrap">
-                    Кол-во картриджей
+                  <div className="w-5 text-right text-[10px] text-gray-500 origin-left -rotate-90 whitespace-nowrap">
+                    Кол-во
                   </div>
 
-                  <div className="flex-1">
-                    <div className="h-48 flex items-end gap-3 border-l border-b border-gray-200 px-4 pt-4">
+                  <div className="flex-1 min-w-0">
+                    <div className="h-36 flex items-end gap-2 border-l border-b border-gray-200 px-2 pt-3">
                       {chart.buckets.map((bucket) => {
                         const height = Math.max((bucket.y / maxYAcrossCharts) * 100, 10)
 
@@ -228,19 +250,19 @@ export const AnalyticsPage: React.FC = () => {
                             key={`${chart.model}-${bucket.x}`}
                             className="flex-1 flex flex-col items-center justify-end h-full"
                           >
-                            <span className="text-xs text-gray-500 mb-1">{bucket.y}</span>
+                            <span className="text-[10px] text-gray-500 mb-1">{bucket.y}</span>
                             <div
-                              className="w-full max-w-12 bg-red-500 rounded-t-md"
+                              className="w-full max-w-8 bg-red-500 rounded-t-md"
                               style={{ height: `${height}%` }}
                               title={`${bucket.x} заправок: ${bucket.y} картриджа`}
                             />
-                            <span className="text-xs text-gray-600 mt-2">{bucket.x}</span>
+                            <span className="text-[10px] text-gray-600 mt-1">{bucket.x}</span>
                           </div>
                         )
                       })}
                     </div>
-                    <div className="mt-2 text-center text-xs text-gray-500">
-                      Кол-во заправок
+                    <div className="mt-2 text-center text-[10px] text-gray-500">
+                      Заправки
                     </div>
                   </div>
                 </div>
