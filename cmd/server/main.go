@@ -30,6 +30,12 @@ import (
 	"github.com/mioxin/kartg/internal/service"
 )
 
+var (
+	version   = "dev" // будет переопределено при сборке
+	commit    = "none"
+	buildDate = "unknown"
+)
+
 // Config содержит конфигурацию сервера
 type Config struct {
 	DBPath        string
@@ -41,6 +47,7 @@ type Config struct {
 	Lang          string
 	Customer      string
 	Supplier      string
+	Version       bool
 }
 
 // loadConfig загружает конфигурацию из флагов и переменных окружения
@@ -80,6 +87,7 @@ func loadConfig() *Config {
 	adminPassword := fs.String("admin-password", getEnv("ADMIN_PASSWORD", ""), i18n.TR(i18n.Language(cmdLang), "cli.flag.admin_password", nil))
 	customer := fs.String("customer", getEnv("CUSTOMER", `DEFAULT CUSTOMER`), i18n.TR(i18n.Language(cmdLang), "cli.flag.customer", nil))
 	supplier := fs.String("supplier", getEnv("SUPPLIER", `DEFAULT SUPPLIER`), i18n.TR(i18n.Language(cmdLang), "cli.flag.supplier", nil))
+	version := fs.Bool("version", false, i18n.TR(i18n.Language(cmdLang), "cli.flag.version", nil))
 
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "Error parsing flags: %v\n", err)
@@ -102,6 +110,7 @@ func loadConfig() *Config {
 		Lang:          actualLang,
 		Customer:      *customer,
 		Supplier:      *supplier,
+		Version:       *version,
 	}
 }
 
@@ -398,6 +407,11 @@ func main() {
 	// Загрузка конфигурации
 	cfg := loadConfig()
 
+	if cfg.Version {
+		fmt.Printf("kartg version: %s, \ncommit: %s, \nbuilt: %s\n", version, commit, buildDate)
+		return
+	}
+
 	// Настройка логирования
 	setupLogging(cfg.LogLevel)
 
@@ -406,7 +420,7 @@ func main() {
 		log.Fatalf("Ошибка конфигурации: %v", err)
 	}
 
-	slog.Info("Запуск сервера kartg",
+	slog.Info(fmt.Sprintf("Запуск сервера kartg \nversion: %s\ncommit: %s\nbuilt: %s\n", version, commit, buildDate),
 		"db_path", cfg.DBPath,
 		"grpc_port", cfg.GRPCPort,
 		"http_port", cfg.HTTPPort,
