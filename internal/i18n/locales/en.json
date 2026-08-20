@@ -51,6 +51,7 @@
   "cli.flag.jwt_secret": "JWT secret key (required)",
   "cli.flag.admin_password": "Admin password (if not specified, will be generated)",
   "cli.flag.lang": "Interface language (ru|en)",
+  "cli.flag.version": "Server version",
 
   "cli.help.db_path.default": "Path to SQLite database",
   "cli.help.grpc_port.default": "gRPC server port",

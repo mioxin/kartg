@@ -7,6 +7,13 @@ PROTO_PATH := api/proto
 INCLUDE_PATH := third_party
 #:$(HOME)/local/include
 
+VERSION := $(shell git describe --tags --always --dirty)
+COMMIT  := $(shell git rev-parse --short HEAD)
+DATE    := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+
+LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildDate=$(DATE)
+#	go build -ldflags "$(LDFLAGS)" -o bin/myapp .
+
 # ==================== Генерация ====================
 
 # Генерация кода из proto файлов
@@ -25,7 +32,7 @@ gen:
 # Сборка бэкенда
 build:
 	@echo "Сборка бэкенда..."
-	go build -o kartg-server ./cmd/server/main.go
+	go build -ldflags "$(LDFLAGS)" -o kartg-server ./cmd/server/main.go
 	@echo "Сборка завершена!"
 
 # ==================== Запуск ====================

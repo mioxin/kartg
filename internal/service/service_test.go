@@ -2,7 +2,11 @@ package service
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -677,4 +681,64 @@ func TestMain(m *testing.M) {
 
 	// Выходим с кодом результата
 	os.Exit(code)
+}
+
+func fetchAll(urls []string) map[string]string {
+	results := make(map[string]string)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+
+	for _, url := range urls {
+		wg.Add(1)
+		go func(u string) {
+			defer wg.Done()
+			// Обработка паники в http.Get
+			defer func() {
+				if r := recover(); r != nil {
+					mu.Lock()
+					results[u] = ""
+					mu.Unlock()
+				}
+			}()
+
+			resp, err := http.Get(u)
+			if err != nil {
+				mu.Lock()
+				results[u] = ""
+				mu.Unlock()
+				return
+			}
+			defer resp.Body.Close()
+
+			if resp.StatusCode != http.StatusOK {
+				mu.Lock()
+				results[u] = ""
+				mu.Unlock()
+				return
+			}
+
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				mu.Lock()
+				results[u] = ""
+				mu.Unlock()
+				return
+			}
+
+			mu.Lock()
+			results[u] = string(body)
+			mu.Unlock()
+		}(url)
+	}
+
+	wg.Wait()
+	return results
+}
+
+func TestXXX(t *testing.T) {
+	urls := []string{"https://example.com", "https://golang.org", "https://invalid.url"}
+	results := fetchAll(urls)
+	for url, body := range results {
+		fmt.Printf("URL: %s, Body length: %d\n", url, len(body))
+	}
 }
