@@ -1,0 +1,12 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "kartg.fullname" . }}
+  labels:
+    {{- include "kartg.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "kartg.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}

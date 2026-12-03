@@ -178,7 +178,7 @@ build-all: gen build web-build
 	
 # =================== start ksrtg =================
 
-start:
+start: build web-build
 	@echo "Запуск сервера kartg..."
 	nohup ./kartg-server > kartg.log 2>&1 &
 	@sleep 2

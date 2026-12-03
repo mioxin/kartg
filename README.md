@@ -66,29 +66,21 @@
 
 ## 🔐 Авторизация
 
-### Учетные данные по умолчанию
-```
-👤 Логин: user
-🔑 Пароль: (пустой, не требуется)
-```
+При первом запуске приложение создает пользователей:
 
-### Упрощенный вход
-- Пользователь `admin` создается автоматически при первом запуске c паролем в переменной окружения
-- Пользователь `user` создается автоматически при первом запуске c пустым паролем и используется по умолчанию
-- Пароль не требуется (можно оставить поле пустым)
-- Имя пользователя запоминается в браузере для быстрого входа
-- При наличии действительного токена вход выполняется автоматически
+- `admin` — административная учетная запись. Пароль задается через `ADMIN_PASSWORD`.
+- `user` — создан для совместимости с локальным сценарием. По умолчанию у него пустой пароль и в production он использоваться не должен.
+
+Для production задавайте сильный пароль администратора и `JWT_SECRET` длиной не менее 32 символов.
 
 ### JWT токены
-- Время жизни: 24 часа
-- Хранение: localStorage
-- Алгоритм: HS256
 
-### Переменные окружения
-| Переменная | Значение по умолчанию | Описание |
-|-----------|----------------------|----------|
-| `JWT_SECRET` | `kartg-secret-key-change-in-production` | Секретный ключ для JWT |
-| `ADMIN_PASSWORD` | none | Пароль admin |
+- Время жизни: 24 часа
+- Хранение: `localStorage`
+- Алгоритм: HS256
+- Секрет обязателен и не имеет production fallback
+
+Секреты передавайте через переменные окружения, Kubernetes Secret или внешний secret manager. Не добавляйте реальные секреты в Git или Helm values.
 
 ---
 
@@ -122,28 +114,67 @@ curl http://localhost:8080/api/v1/health
 ## 🚀 Быстрый старт
 
 ### Требования
-*   Docker & Docker Compose
-*   (Опционально) Go 1.21+ и Node.js 18+ для локальной разработки без Docker
 
-### Запуск через Docker Compose
+- Docker и Docker Compose для контейнерного запуска
+- Go 1.26+ и Node.js 22+ для локальной разработки
+- Helm 3 для Kubernetes-развертывания
 
-1.  Клонируйте репозиторий:
-    ```bash
-    git clone https://github.com/your-username/kartg.git
-    cd kartg
-    ```
+### Локальный запуск через Makefile
 
-### 5. Запуск через Docker
+`make start` собирает backend и frontend перед запуском, сохраняет локальный backend-процесс и запускает Vite на порту `3000`:
 
 ```bash
-docker-compose up -d --build
+export JWT_SECRET="$(openssl rand -base64 32)"
+export ADMIN_PASSWORD="replace-with-a-local-password"
+make start
 ```
 
-Приложение будет доступно по адресам:
+Остановить сервер:
 
-- Веб: http://localhost:3000
-- API / Swagger: http://localhost:8080/swagger
-- REST gateway: http://localhost:8080/api
+```bash
+make stop
+```
+
+Веб-интерфейс: `http://localhost:3000`
+
+HTTP gateway и встроенный production frontend: `http://localhost:8080`
+
+### Docker Compose
+
+Секреты задаются не в образе и не в compose-файле:
+
+```bash
+export JWT_SECRET="$(openssl rand -base64 32)"
+export ADMIN_PASSWORD="replace-with-a-local-password"
+docker compose up -d --build
+```
+
+Production-образ доступен на `http://localhost:8080`. Данные SQLite хранятся в named volume `kartg-data`.
+
+Для отдельного Vite-сервера разработки:
+
+```bash
+docker compose --profile dev up --build
+```
+
+### Kubernetes через Helm
+
+Chart запускает ровно одну replica с RWO PVC для SQLite и использует один pod для HTTP gateway и статического frontend.
+
+```bash
+kubectl create namespace kartg
+kubectl -n kartg create secret generic kartg-secrets \
+  --from-literal=JWT_SECRET="$(openssl rand -base64 32)" \
+  --from-literal=ADMIN_PASSWORD="replace-with-a-production-password"
+
+helm upgrade --install kartg ./charts/kartg \
+  --namespace kartg \
+  --set secret.existingSecret=kartg-secrets \
+  --set image.repository=ghcr.io/your-org/kartg \
+  --set image.digest=sha256:replace-me
+```
+
+Не передавайте production secret через `--set secret.jwtSecret`. Для доступа извне включите ingress и настройте `ingress.host`, TLS и ingress class в values-файле.
 
 ---
 
@@ -157,28 +188,41 @@ docker-compose up -d --build
 
 ## 📖 API Документация
 
-Проект использует **gRPC-Gateway**, который автоматически генерирует REST API и Swagger спецификацию.
+Проект использует gRPC-Gateway. Основные REST-маршруты находятся под префиксом `/api/v1`, а экспорт доступен через `/api/v1/export/...`.
 
-После запуска приложения откройте `http://localhost:8080/swagger` для интерактивной документации всех доступных эндпоинтов.
+Для проверки доступности сервиса используйте:
 
-### Основные группы методов:
-*   `CartridgeService`: Управление реестром картриджей.
-*   `OperationService`: Проведение операций (заправка, утилизация).
-*   `AnalyticsService`: Получение статистики.
-*   `Export`: Скачивание отчетов (`GET /api/export/...`).
+- `/health` — legacy health response
+- `/livez` — liveness
+- `/readyz` — readiness с проверкой SQLite
+
+Во встроенном Docker/Helm-запуске frontend раздается gateway на том же порту `8080`; отдельный Swagger route не публикуется.
+
+### Основные группы методов
+
+- `CartridgeService`: управление реестром картриджей
+- `OperationService`: выполнение операций
+- `AnalyticsService`: получение статистики
+- `Export`: выгрузка отчетов
 
 ---
 
 ## ⚙️ Конфигурация
 
-Настройка осуществляется через переменные окружения (можно задать в `.env` файле или `docker-compose.yml`):
+Настройка осуществляется переменными окружения или CLI-флагами.
 
 | Переменная | Значение по умолчанию | Описание |
 | :--- | :--- | :--- |
-| `DB_PATH` | `/app/data/kartg.db` | Путь к файлу базы данных SQLite |
-| `SERVER_PORT` | `8080` | Порт gRPC/Gateway сервера |
-| `WEB_PORT` | `3000` | Порт фронтенда (внутри контейнера) |
-| `LOG_LEVEL` | `info` | Уровень логирования (debug, info, warn, error) |
+| `DB_PATH` | `data/kartg.db` | Путь к SQLite; в контейнере `/app/data/kartg.db` |
+| `HTTP_PORT` | `8080` | Порт HTTP/gRPC-Gateway |
+| `GRPC_PORT` | `50051` | Внутренний порт gRPC |
+| `WEB_ROOT` | `web` локально | Путь к собранному frontend |
+| `LOG_LEVEL` | `info` | Уровень логирования |
+| `KARTG_ENV` | не задан | В production установить `production` |
+| `JWT_SECRET` | обязателен | JWT-секрет, минимум 32 символа |
+| `ADMIN_PASSWORD` | пусто | Пароль пользователя `admin` |
+| `CUSTOMER` | `DEFAULT CUSTOMER` | Заказчик в печатном акте |
+| `SUPPLIER` | `DEFAULT SUPPLIER` | Поставщик в печатном акте |
 
 ---
 
@@ -186,8 +230,13 @@ docker-compose up -d --build
 
 ```text
 kartg/
+├── .github/
+│   ├── workflows/
+│   └── proto-gen/
 ├── api/
 │   └── proto/
+├── charts/
+│   └── kartg/
 ├── cmd/
 │   └── server/
 ├── data/
@@ -212,23 +261,30 @@ kartg/
 ## Тестирование
 
 ```bash
-# Все тесты
-go test ./... -v
+# Все Go-тесты
+go test ./...
 
-# С покрытием
+# Тесты с покрытием
 go test ./... -coverprofile=coverage.out
+go tool cover -func=coverage.out
 go tool cover -html=coverage.out -o coverage.html
 
 # Конкретный пакет
-go test ./internal/service/... -v -run TestE2E
-```
+go test ./internal/service/... -v
 
-### Покрытие кода
-| Пакет | Покрытие |
-|-------|----------|
-| `internal/models` | **81.8%** |
-| `internal/service` | **47.7%** |
-| **Общее** | **~20%** |
+# Frontend: проверки и сборка
+cd web
+npm ci
+npm run lint:ci
+npx tsc --noEmit
+npm run build
+
+# Helm: lint после установки Helm 3
+helm lint ./charts/kartg \
+  --set secret.existingSecret=kartg-secrets \
+  --set image.repository=ghcr.io/your-org/kartg \
+  --set image.digest=sha256:replace-me
+```
 
 ### Типы тестов
 - **Unit-тесты**: Сервисы (Cartridge, Operation, Analytics, Auth)
@@ -256,19 +312,24 @@ go test ./internal/service/... -v -run TestE2E
 
 ### Локальный запуск (без Docker)
 
-**Бэкенд:**
 ```bash
-cd kartg
-go mod download
-go run cmd/server/main.go
+export JWT_SECRET="$(openssl rand -base64 32)"
+export ADMIN_PASSWORD="replace-with-a-local-password"
+make start
 ```
 
-**Фронтенд:**
+Для ручного запуска без Makefile:
+
 ```bash
+make build
+JWT_SECRET="$JWT_SECRET" ADMIN_PASSWORD="$ADMIN_PASSWORD" ./kartg-server
+
 cd web
-npm install
+npm ci
 npm run dev
 ```
+
+Backend использует `.env` из корня проекта, если файл присутствует. Vite читает тот же корневой `.env` и проксирует `/api` на `HTTP_PORT`, по умолчанию `8080`.
 
 ### Генерация protobuf файлов
 
@@ -289,4 +350,3 @@ go test ./...
 ## Лицензия
 
 MIT
-```

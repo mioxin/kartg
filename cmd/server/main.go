@@ -331,9 +331,24 @@ func runServers(ctx context.Context, cfg *Config, db *gorm.DB) (<-chan error, <-
 		slog.Info("HTTP Gateway запущен", "address", httpAddr)
 
 		// Создаем gateway с правильным контекстом
+		webRoot := os.Getenv("WEB_ROOT")
+		if webRoot == "" {
+			webRoot = "web"
+		}
+		if _, err := os.Stat(filepath.Join(webRoot, "index.html")); err != nil {
+			webRoot = ""
+		}
 		gw, err := gateway.NewGateway(ctx, gateway.Config{
 			GRPCAddress: "localhost" + grpcAddr,
 			HTTPAddress: httpAddr,
+			WebRoot:     webRoot,
+			ReadinessCheck: func() error {
+				sqlDB, err := db.DB()
+				if err != nil {
+					return err
+				}
+				return sqlDB.PingContext(ctx)
+			},
 		})
 		if err != nil {
 			slog.Error("Ошибка создания gateway", "error", err)

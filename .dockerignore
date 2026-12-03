@@ -1,0 +1,13 @@
+.git
+.github
+.env
+.env.*
+data
+node_modules
+web/node_modules
+web/dist
+*.log
+*.db
+*.db-wal
+*.db-shm
+kartg-server

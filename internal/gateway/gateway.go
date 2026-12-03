@@ -8,7 +8,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
+	"path"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -25,8 +29,10 @@ import (
 
 // Config содержит конфигурацию для gateway
 type Config struct {
-	GRPCAddress string
-	HTTPAddress string
+	GRPCAddress    string
+	HTTPAddress    string
+	WebRoot        string
+	ReadinessCheck func() error
 }
 
 // Gateway представляет HTTP gateway сервер
@@ -41,7 +47,10 @@ type Gateway struct {
 // ServeHTTP реализует интерфейс http.Handler
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if g.handler == nil {
-		g.handler = i18n.LanguageMiddleware(withCORS(withAuthMetadata(g.mux)))
+		baseHandler := i18n.LanguageMiddleware(withCORS(withAuthMetadata(g.mux)))
+		baseHandler = withHealthEndpoints(baseHandler, g.config.ReadinessCheck)
+		baseHandler = withStaticFiles(baseHandler, g.config.WebRoot)
+		g.handler = baseHandler
 	}
 	g.handler.ServeHTTP(w, r)
 }
@@ -135,6 +144,10 @@ func (g *Gateway) registerHandlers(ctx context.Context) error {
 
 	// Handler для генерации акта выдачи
 	g.mux.HandlePath("POST", "/api/v1/operations/generate-act", g.handleGenerateAct()) // nolint:errcheck
+
+	// Health check endpoints (legacy HTTP aliases)
+	g.mux.HandlePath("GET", "/healthz", g.handleHealthCheck)
+	g.mux.HandlePath("GET", "/api/v1/health", g.handleHealthCheck)
 
 	return nil
 }
@@ -320,6 +333,58 @@ func (g *Gateway) handleGenerateAct() func(http.ResponseWriter, *http.Request, m
 	}
 }
 
+// handleHealthCheck обрабатывает запросы на проверку работоспособности
+func (g *Gateway) handleHealthCheck(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	// Простой ответ 200 OK для проверки работоспособности
+	w.WriteHeader(http.StatusOK)
+	io.WriteString(w, "OK")
+}
+
+// handleFileServe обрабатывает запросы на раздачу статических файлов
+func (g *Gateway) handleFileServe(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
+	// Получаем запрашиваемый файл
+	filepath := "." + r.URL.Path
+
+	// Проверяем, что файл существует
+	if _, err := os.Stat(filepath); os.IsNotExist(err) {
+		g.sendError(w, "file not found", http.StatusNotFound)
+		return
+	}
+
+	// Устанавливаем заголовки
+	w.Header().Set("Content-Type", g.getContentType(filepath))
+	w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=\"%s\"", filepath))
+	w.Header().Set("Cache-Control", "max-age=3600")
+
+	// Отправляем файл
+	http.ServeFile(w, r, filepath)
+}
+
+// getContentType определяет тип контента по расширению файла
+func (g *Gateway) getContentType(filepath string) string {
+	ext := strings.ToLower(filepath[strings.LastIndex(filepath, "."):])
+	switch ext {
+	case ".html":
+		return "text/html; charset=utf-8"
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".js":
+		return "application/javascript; charset=utf-8"
+	case ".json":
+		return "application/json; charset=utf-8"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".svg":
+		return "image/svg+xml"
+	default:
+		return "application/octet-stream"
+	}
+}
+
 // parseDate парсит дату из строки
 func parseDate(dateStr string) (*time.Time, error) {
 	if dateStr == "" {
@@ -389,5 +454,88 @@ func withAuthMetadata(handler http.Handler) http.Handler {
 		}
 
 		handler.ServeHTTP(w, r)
+	})
+}
+
+func withHealthEndpoints(next http.Handler, readinessCheck func() error) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/livez":
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+			return
+		case "/readyz":
+			if readinessCheck == nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			if err := readinessCheck(); err != nil {
+				slog.Warn("readiness check failed", "error", err)
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ready"))
+			return
+		default:
+			next.ServeHTTP(w, r)
+		}
+	})
+}
+
+func withStaticFiles(next http.Handler, webRoot string) http.Handler {
+	if strings.TrimSpace(webRoot) == "" {
+		return next
+	}
+	indexPath := filepath.Join(webRoot, "index.html")
+	if _, err := os.Stat(indexPath); err != nil {
+		return next
+	}
+
+	absoluteWebRoot, err := filepath.Abs(webRoot)
+	if err != nil {
+		return next
+	}
+	fileServer := http.FileServer(http.Dir(absoluteWebRoot))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pathValue := r.URL.Path
+		if strings.HasPrefix(pathValue, "/api/") || strings.HasPrefix(pathValue, "/v1/") || strings.HasPrefix(pathValue, "/swagger") || pathValue == "/health" || pathValue == "/livez" || pathValue == "/readyz" || strings.HasPrefix(pathValue, "/kartg.") {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		if strings.Contains(pathValue, "\\") || strings.ContainsRune(pathValue, '\x00') {
+			http.NotFound(w, r)
+			return
+		}
+		for _, segment := range strings.Split(pathValue, "/") {
+			if segment == ".." {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		cleanPath := path.Clean(pathValue)
+
+		requested := filepath.Join(absoluteWebRoot, filepath.FromSlash(strings.TrimPrefix(cleanPath, "/")))
+		requestedAbs, err := filepath.Abs(requested)
+		if err != nil || (requestedAbs != absoluteWebRoot && !strings.HasPrefix(requestedAbs, absoluteWebRoot+string(os.PathSeparator))) {
+			http.NotFound(w, r)
+			return
+		}
+
+		if pathValue != "/" {
+			if info, err := os.Stat(requested); err == nil && !info.IsDir() {
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+		}
+
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			next.ServeHTTP(w, r)
+			return
+		}
+		http.ServeFile(w, r, indexPath)
 	})
 }

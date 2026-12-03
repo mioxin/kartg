@@ -1,60 +1,50 @@
-# Бэкенд
+# syntax=docker/dockerfile:1
+
 FROM golang:1.26-alpine AS backend
+WORKDIR /src
 
-WORKDIR /app
-
-# Установка зависимостей для сборки
-RUN sed -i 's|https://|http://|g' /etc/apk/repositories
-RUN apk add --no-cache git make protoc
-
-# Копирование go.mod
+RUN apk add --no-cache git make protoc build-base ca-certificates
 COPY go.mod ./
-
-# Копирование исходного кода
-COPY . .
 RUN go mod download
+COPY . .
+RUN go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.10 && \
+    go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1 && \
+    go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-grpc-gateway@v2.27.3 && \
+    go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2@v2.27.3
+ENV PATH=/go/bin:${PATH}
+RUN make gen
+ARG VERSION=dev
+ARG COMMIT=none
+ARG BUILD_DATE=unknown
+RUN CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags="-X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildDate=${BUILD_DATE}" -o /out/kartg-server ./cmd/server
 
-# Генерация кода из proto
-ENV PATH=$PATH:/root/go/bin
-RUN make gen || true
-
-# Сборка бэкенда
-RUN GOOS=linux go build -o kartg-server ./cmd/server
-
-# Фронтенд
 FROM node:22-alpine AS frontend
-
-WORKDIR /app/web
-
+WORKDIR /src/web
 COPY web/package*.json ./
-RUN sed -i 's|https://|http://|g' /etc/apk/repositories
-RUN npm install
-
+RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-# Финальный образ
-FROM alpine:latest
-
+FROM alpine:3.20
 WORKDIR /app
 
-# Установка зависимостей для SQLite
-# RUN apk add --no-cache ca-certificates
-COPY --from=backend /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+RUN apk add --no-cache ca-certificates tzdata && \
+    addgroup -S -g 10001 kartg && \
+    adduser -S -D -H -u 10001 -G kartg kartg && \
+    mkdir -p /app/data /app/web && \
+    chown -R kartg:kartg /app
 
-# Копирование бэкенда
-COPY --from=backend /app/kartg-server .
+COPY --from=backend /out/kartg-server /app/kartg-server
+COPY --from=frontend /src/web/dist/ /app/web/
 
-# Копирование фронтенда (статика)
-COPY --from=frontend /app/web/dist ./web
+ENV DB_PATH=/app/data/kartg.db \
+    HTTP_PORT=8080 \
+    GRPC_PORT=50051 \
+    LOG_LEVEL=info \
+    WEB_ROOT=/app/web \
+    KARTG_ENV=production
 
-# Создание директории для данных
-RUN mkdir -p /app/data
-
-# Порт для HTTP gateway
+USER 10001:10001
 EXPOSE 8080
 
-# Запуск сервера
-ENV JWT_SECRET=ваш_секретный_ключ
-ENV ADMIN_PASSWORD=123
-CMD ["sh", "-c", "export JWT_SECRET=${JWT_SECRET} && export ADMIN_PASSWORD=${ADMIN_PASSWORD} && nohup ./kartg-server > kartg.log 2>&1 &"]
+ENTRYPOINT ["/app/kartg-server"]

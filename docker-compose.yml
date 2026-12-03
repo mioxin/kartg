@@ -8,17 +8,19 @@ services:
     ports:
       - "${HTTP_PORT:-8080}:8080"
     volumes:
-      - ./data:/app/data
-      - ./kartg.log:/app/kartg.log
+      - kartg-data:/app/data
     environment:
-      - DB_PATH=/app/data/kartg.db
-      - HTTP_PORT="${HTTP_PORT:-8080}:8080"
-      - LOG_LEVEL=info
-      - JWT_SECRET="ваш_секретный_ключ"
-      - ADMIN_PASSWORD="123"
+      DB_PATH: /app/data/kartg.db
+      HTTP_PORT: "8080"
+      GRPC_PORT: "50051"
+      LOG_LEVEL: info
+      WEB_ROOT: /app/web
+      KARTG_ENV: ${KARTG_ENV:-production}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env or environment}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/health"]
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/livez"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -36,3 +38,7 @@ services:
       - dev
     depends_on:
       - app
+
+volumes:
+  kartg-data:
+  kartg-db:

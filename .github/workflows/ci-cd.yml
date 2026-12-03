@@ -108,45 +108,72 @@ jobs:
         cd web
         npm run lint:ci
 
-  # ==================== Build Docker ====================
+  # ==================== Build and Publish Docker ====================
   build-docker:
     name: Build Docker Image
     runs-on: ubuntu-latest
     needs: [backend-test, backend-lint, frontend-test]
-    
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
 
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@v3
-      
-    - name: Set up Go, protoc, plugins and generate proto
-      uses: ./.github/proto-gen
-      
-    - name: Build Docker image
-      run: |
-        docker build -t kartg:${{ github.sha }} .
 
-    - name: Test Docker image
-      run: |
-        docker run --rm kartg:${{ github.sha }} --version || true
+    - name: Login to GitHub Container Registry
+      uses: docker/login-action@v3
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
 
-  # ==================== Deploy (only on main branch) ====================
+    - name: Build and push immutable image
+      id: build
+      uses: docker/build-push-action@v6
+      with:
+        context: .
+        load: true
+        push: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
+        tags: |
+          ghcr.io/${{ github.repository }}:${{ github.sha }}
+        build-args: |
+          VERSION=${{ github.ref_name }}
+          COMMIT=${{ github.sha }}
+          BUILD_DATE=${{ github.event.head_commit.timestamp }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+
+    - name: Test image entrypoint metadata
+      run: docker run --rm --entrypoint /app/kartg-server ghcr.io/${{ github.repository }}:${{ github.sha }} --version
+
+    - name: Set up Helm
+      uses: azure/setup-helm@v4
+      with:
+        version: v3.17.3
+
+    - name: Helm lint
+      run: |
+        helm lint ./charts/kartg \
+          --set secret.existingSecret=kartg-secrets \
+          --set image.repository=ghcr.io/${{ github.repository }} \
+          --set image.digest=${{ steps.build.outputs.digest }}
+
+  # ==================== Deploy marker ====================
   deploy:
-    name: Deploy
+    name: Deploy via GitOps
     runs-on: ubuntu-latest
     needs: [build-docker]
-    if: github.ref == 'refs/heads/main'
-    
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
 
-    - name: Deploy notification
+    steps:
+    - name: Require external GitOps reconcile
       run: |
-        echo "🚀 Deploy triggered by commit ${{ github.sha }}"
-        echo "   Branch: ${{ github.ref }}"
-        echo "   Actor: ${{ github.actor }}"
-        # Здесь можно добавить реальный деплой
-        # Например: docker-compose push, kubectl apply, etc.
+        echo "Image built and pushed: ghcr.io/${{ github.repository }}:${{ github.sha }}"
+        echo "Digest: ${{ needs.build-docker.outputs.digest }}"
+        echo "Configure Argo CD or a Helm GitOps reconciler to promote this digest."
