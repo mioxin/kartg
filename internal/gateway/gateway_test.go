@@ -11,8 +11,8 @@ func BenchmarkParseDate(b *testing.B) {
 	dateStr := "2024-01-15"
 
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+
+	for b.Loop() {
 		_, err := parseDate(dateStr)
 		if err != nil {
 			b.Fatal(err)
@@ -25,8 +25,8 @@ func BenchmarkParseDateInvalid(b *testing.B) {
 	dateStr := "invalid-date"
 
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+
+	for b.Loop() {
 		_, err := parseDate(dateStr)
 		if err == nil {
 			b.Fatal("Expected error for invalid date")
@@ -40,8 +40,8 @@ func BenchmarkSendFile(b *testing.B) {
 	data := make([]byte, 1024*1024)
 
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+
+	for b.Loop() {
 		w := httptest.NewRecorder()
 		gw.sendFile(w, data, "test.csv", "csv")
 	}
@@ -53,8 +53,8 @@ func BenchmarkSendFileSmall(b *testing.B) {
 	data := make([]byte, 1024)
 
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+
+	for b.Loop() {
 		w := httptest.NewRecorder()
 		gw.sendFile(w, data, "test.csv", "csv")
 	}
@@ -69,8 +69,8 @@ func BenchmarkWithCORS(b *testing.B) {
 	req := httptest.NewRequest(http.MethodGet, "http://example.com", nil)
 
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+
+	for b.Loop() {
 		w := httptest.NewRecorder()
 		corsHandler.ServeHTTP(w, req)
 	}
@@ -85,8 +85,8 @@ func BenchmarkWithCORSOptions(b *testing.B) {
 	req := httptest.NewRequest(http.MethodOptions, "http://example.com", nil)
 
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+
+	for b.Loop() {
 		w := httptest.NewRecorder()
 		corsHandler.ServeHTTP(w, req)
 	}

@@ -102,7 +102,7 @@ func (r *GORMRepository) Register(id, model string) (*models.Cartridge, error) {
 
 			modelResult := tx.Where("name = ?", model).First(&cartridgeModel)
 
-			if errors.Is(gorm.ErrRecordNotFound, modelResult.Error) {
+			if errors.Is(modelResult.Error, gorm.ErrRecordNotFound) {
 				// Создаем новую модель
 				cartridgeModel = models.CartridgeModel{
 					Name:       model,
@@ -242,12 +242,12 @@ func writeTXTFooter(buf *bytes.Buffer, separator string, summary string) {
 
 // writeTXTTableHeader записывает заголовок таблицы текстового отчета
 func writeTXTTableHeader(buf *bytes.Buffer, format string, args ...interface{}) {
-	buf.WriteString(fmt.Sprintf(format, args...))
+	fmt.Fprintf(buf, format, args...)
 }
 
 // writeTXTTableRow записывает строку таблицы текстового отчета
 func writeTXTTableRow(buf *bytes.Buffer, format string, args ...interface{}) {
-	buf.WriteString(fmt.Sprintf(format, args...))
+	fmt.Fprintf(buf, format, args...)
 }
 
 // calculatePagination вычисляет offset и limit для пагинации
@@ -815,20 +815,20 @@ func (s *AnalyticsServiceServer) exportRefillsTXT(transactions []models.Transact
 	writeTXTHeader(&buf, "Отчет по заправкам картриджей", "==============================")
 
 	if len(statsSlice) == 0 {
-		buf.WriteString(fmt.Sprintf("за период %s - %s данных нет\n\n", startTime.Format("2006-01-02"), endTime.Format("2006-01-02")))
+		fmt.Fprintf(&buf, "за период %s - %s данных нет\n\n", startTime.Format("2006-01-02"), endTime.Format("2006-01-02"))
 		return buf.Bytes()
 	}
 
 	if len(transactions) > 0 {
-		buf.WriteString(fmt.Sprintf("Период: %s - %s\n\n",
+		fmt.Fprintf(&buf, "Период: %s - %s\n\n",
 			transactions[0].Timestamp.Format("2006-01-02"),
-			transactions[len(transactions)-1].Timestamp.Format("2006-01-02")))
+			transactions[len(transactions)-1].Timestamp.Format("2006-01-02"))
 	}
 
 	buf.WriteString("\n")
 
 	// === Таблица: Статистика по картриджам ===
-	buf.WriteString(fmt.Sprintf("%-6s %-25s %-20s %-20s %-15s %s\n", "№ п/п", "ID картриджа", "Тип картриджа", "Заправок за период", "Заправок всего", "Утилизирован"))
+	fmt.Fprintf(&buf, "%-6s %-25s %-20s %-20s %-15s %s\n", "№ п/п", "ID картриджа", "Тип картриджа", "Заправок за период", "Заправок всего", "Утилизирован")
 	buf.WriteString(strings.Repeat("-", 110) + "\n")
 
 	totalPeriod := 0
@@ -917,7 +917,7 @@ func (s *OperationServiceServer) exportHistoryTXT(transactions []models.Transact
 	var buf bytes.Buffer
 
 	writeTXTHeader(&buf, "История операций картриджа", "===========================")
-	buf.WriteString(fmt.Sprintf("ID картриджа: %s\n\n", cartridgeID))
+	fmt.Fprintf(&buf, "ID картриджа: %s\n\n", cartridgeID)
 
 	writeTXTTableHeader(&buf, "%-40s %-25s %-25s %s\n", "ID транзакции", "Тип операции", "Дата", "Комментарий")
 	buf.WriteString(strings.Repeat("-", 110) + "\n")

@@ -92,7 +92,7 @@ install-tools:
 
 # Установка golangci-lint
 install-lint:
-	go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
+	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 
 # ==================== Линтер ====================
 
@@ -183,3 +183,9 @@ start: build web-build
 	nohup ./kartg-server > kartg.log 2>&1 &
 	@sleep 2
 	make web
+
+check:
+	go test ./...
+	go test -race ./...
+	golangci-lint run ./...
+	git diff --check

@@ -355,7 +355,11 @@ func runServers(ctx context.Context, cfg *Config, db *gorm.DB) (<-chan error, <-
 			httpErr <- err
 			return
 		}
-		defer gw.Close()
+		defer func() {
+			if err := gw.Close(); err != nil {
+				slog.Warn("ошибка закрытия gateway", "error", err)
+			}
+		}()
 
 		httpServer.Handler = gw
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {

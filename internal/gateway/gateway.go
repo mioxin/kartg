@@ -46,12 +46,6 @@ type Gateway struct {
 
 // ServeHTTP реализует интерфейс http.Handler
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if g.handler == nil {
-		baseHandler := i18n.LanguageMiddleware(withCORS(withAuthMetadata(g.mux)))
-		baseHandler = withHealthEndpoints(baseHandler, g.config.ReadinessCheck)
-		baseHandler = withStaticFiles(baseHandler, g.config.WebRoot)
-		g.handler = baseHandler
-	}
 	g.handler.ServeHTTP(w, r)
 }
 
@@ -107,9 +101,16 @@ func NewGateway(ctx context.Context, cfg Config) (*Gateway, error) {
 	}
 
 	if err := g.registerHandlers(ctx); err != nil {
-		pool.Close()
+		if closeErr := pool.Close(); closeErr != nil {
+			slog.Warn("ошибка закрытия gRPC connection pool", "error", closeErr)
+		}
 		return nil, err
 	}
+
+	baseHandler := i18n.LanguageMiddleware(withCORS(withAuthMetadata(g.mux)))
+	baseHandler = withHealthEndpoints(baseHandler, g.config.ReadinessCheck)
+	baseHandler = withStaticFiles(baseHandler, g.config.WebRoot)
+	g.handler = baseHandler
 
 	return g, nil
 }
@@ -138,16 +139,24 @@ func (g *Gateway) registerHandlers(ctx context.Context) error {
 	}
 
 	// Регистрируем handlers для экспорта
-	// nolint:errcheck // HandlePath не возвращает ошибку
-	g.mux.HandlePath("GET", "/api/v1/export/refills", g.handleExportRefills())
-	g.mux.HandlePath("GET", "/api/v1/export/cartridge/{cartridge_id}/history", g.handleExportCartridgeHistory()) // nolint:errcheck
-
+	if err := g.mux.HandlePath("GET", "/api/v1/export/refills", g.handleExportRefills()); err != nil {
+		return fmt.Errorf("register export refills handler: %w", err)
+	}
+	if err := g.mux.HandlePath("GET", "/api/v1/export/cartridge/{cartridge_id}/history", g.handleExportCartridgeHistory()); err != nil {
+		return fmt.Errorf("register export cartridge history handler: %w", err)
+	}
 	// Handler для генерации акта выдачи
-	g.mux.HandlePath("POST", "/api/v1/operations/generate-act", g.handleGenerateAct()) // nolint:errcheck
+	if err := g.mux.HandlePath("POST", "/api/v1/operations/generate-act", g.handleGenerateAct()); err != nil {
+		return fmt.Errorf("register generate act handler: %w", err)
+	}
 
 	// Health check endpoints (legacy HTTP aliases)
-	g.mux.HandlePath("GET", "/healthz", g.handleHealthCheck)
-	g.mux.HandlePath("GET", "/api/v1/health", g.handleHealthCheck)
+	if err := g.mux.HandlePath("GET", "/healthz", g.handleHealthCheck); err != nil {
+		return fmt.Errorf("register healthz handler: %w", err)
+	}
+	if err := g.mux.HandlePath("GET", "/api/v1/health", g.handleHealthCheck); err != nil {
+		return fmt.Errorf("register api health handler: %w", err)
+	}
 
 	return nil
 }
@@ -174,7 +183,11 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	defer gw.Close()
+	defer func() {
+		if err := gw.Close(); err != nil {
+			gw.logger.Error("ошибка закрытия gateway", "error", err)
+		}
+	}()
 
 	return gw.Start()
 }
@@ -297,7 +310,11 @@ func (g *Gateway) handleGenerateAct() func(http.ResponseWriter, *http.Request, m
 			g.sendError(w, "failed to read request body", http.StatusBadRequest)
 			return
 		}
-		defer r.Body.Close()
+		defer func() {
+			if err := r.Body.Close(); err != nil {
+				g.logger.Warn("ошибка закрытия request body", "error", err)
+			}
+		}()
 
 		// Парсим запрос
 		var req proto.GenerateActRequest
@@ -337,51 +354,8 @@ func (g *Gateway) handleGenerateAct() func(http.ResponseWriter, *http.Request, m
 func (g *Gateway) handleHealthCheck(w http.ResponseWriter, r *http.Request, _ map[string]string) {
 	// Простой ответ 200 OK для проверки работоспособности
 	w.WriteHeader(http.StatusOK)
-	io.WriteString(w, "OK")
-}
-
-// handleFileServe обрабатывает запросы на раздачу статических файлов
-func (g *Gateway) handleFileServe(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
-	// Получаем запрашиваемый файл
-	filepath := "." + r.URL.Path
-
-	// Проверяем, что файл существует
-	if _, err := os.Stat(filepath); os.IsNotExist(err) {
-		g.sendError(w, "file not found", http.StatusNotFound)
-		return
-	}
-
-	// Устанавливаем заголовки
-	w.Header().Set("Content-Type", g.getContentType(filepath))
-	w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=\"%s\"", filepath))
-	w.Header().Set("Cache-Control", "max-age=3600")
-
-	// Отправляем файл
-	http.ServeFile(w, r, filepath)
-}
-
-// getContentType определяет тип контента по расширению файла
-func (g *Gateway) getContentType(filepath string) string {
-	ext := strings.ToLower(filepath[strings.LastIndex(filepath, "."):])
-	switch ext {
-	case ".html":
-		return "text/html; charset=utf-8"
-	case ".css":
-		return "text/css; charset=utf-8"
-	case ".js":
-		return "application/javascript; charset=utf-8"
-	case ".json":
-		return "application/json; charset=utf-8"
-	case ".png":
-		return "image/png"
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	case ".gif":
-		return "image/gif"
-	case ".svg":
-		return "image/svg+xml"
-	default:
-		return "application/octet-stream"
+	if _, err := io.WriteString(w, "OK"); err != nil {
+		g.logger.Warn("ошибка записи health response", "error", err)
 	}
 }
 
@@ -390,12 +364,10 @@ func parseDate(dateStr string) (*time.Time, error) {
 	if dateStr == "" {
 		return nil, nil
 	}
-
 	t, err := time.Parse("2006-01-02", dateStr)
 	if err != nil {
 		return nil, err
 	}
-
 	return &t, nil
 }
 

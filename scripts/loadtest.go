@@ -137,9 +137,17 @@ func registerCartridge(client *http.Client, cartridgeID string, userID, reqNum i
 		fmt.Printf("   [User %d, Req %d] Ошибка выполнения: %v\n", userID, reqNum, err)
 		return false
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			fmt.Printf("   [User %d, Req %d] Ошибка закрытия: %v\n", userID, reqNum, err)
+		}
+	}()
 
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		fmt.Printf("   [User %d, Req %d] Ошибка чтения: %v\n", userID, reqNum, err)
+		return false
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		fmt.Printf("   [User %d, Req %d] HTTP %d: %s\n", userID, reqNum, resp.StatusCode, string(body))
