@@ -2,17 +2,14 @@ package service
 
 import (
 	"context"
-	"fmt"
-	"io"
-	"net/http"
 	"os"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/mioxin/kartg/api/proto"
 	"github.com/mioxin/kartg/internal/database"
 	"github.com/mioxin/kartg/internal/models"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"gorm.io/gorm"
 )
@@ -22,13 +19,10 @@ var (
 	testSupplier = `Test Supplier`
 )
 
-var testDB *gorm.DB
-
-// setupTestDB создает тестовую базу данных в памяти
-func setupTestDB(t *testing.T) {
+// setupTestDB создает изолированную тестовую базу данных и закрывает ее в cleanup.
+func setupTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 
-	// Создаем временную БД в памяти
 	db, err := database.New(database.Config{
 		DBPath:   ":memory:",
 		LogLevel: "error",
@@ -37,30 +31,31 @@ func setupTestDB(t *testing.T) {
 		t.Fatalf("Не удалось создать тестовую БД: %v", err)
 	}
 
-	// Миграция
-	if err := db.AutoMigrate(&models.Cartridge{}, &models.Transaction{}, &models.CartridgeModel{}, &models.User{}); err != nil {
+	if err := db.AutoMigrate(
+		&models.Cartridge{},
+		&models.Transaction{},
+		&models.CartridgeModel{},
+		&models.User{},
+	); err != nil {
 		t.Fatalf("Ошибка миграции: %v", err)
 	}
 
-	testDB = db
-}
-
-// teardownTestDB очищает БД после теста
-func teardownTestDB(t *testing.T) {
-	t.Helper()
-
-	sqlDB, err := testDB.DB()
+	sqlDB, err := db.DB()
 	if err != nil {
 		t.Fatalf("Ошибка получения SQL подключения: %v", err)
 	}
-	sqlDB.Close()
-	testDB = nil
+	t.Cleanup(func() {
+		if err := sqlDB.Close(); err != nil {
+			t.Errorf("Ошибка закрытия тестовой БД: %v", err)
+		}
+	})
+
+	return db
 }
 
 // TestCartridgeService_RegisterCartridge тестирует регистрацию картриджа
 func TestCartridgeService_RegisterCartridge(t *testing.T) {
-	setupTestDB(t)
-	defer teardownTestDB(t)
+	testDB := setupTestDB(t)
 
 	repo := NewGORMRepository(testDB)
 	svc := NewCartridgeServiceServer(repo)
@@ -122,8 +117,7 @@ func TestCartridgeService_RegisterCartridge(t *testing.T) {
 
 // TestOperationService_SendToRefill тестирует отправку на заправку
 func TestOperationService_SendToRefill(t *testing.T) {
-	setupTestDB(t)
-	defer teardownTestDB(t)
+	testDB := setupTestDB(t)
 
 	cartridgeRepo := NewGORMRepository(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo)
@@ -201,8 +195,7 @@ func TestOperationService_SendToRefill(t *testing.T) {
 
 // TestOperationService_ReceiveFromRefill тестирует прием с заправки
 func TestOperationService_ReceiveFromRefill(t *testing.T) {
-	setupTestDB(t)
-	defer teardownTestDB(t)
+	testDB := setupTestDB(t)
 
 	cartridgeRepo := NewGORMRepository(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo)
@@ -292,8 +285,7 @@ func TestOperationService_ReceiveFromRefill(t *testing.T) {
 
 // TestOperationService_RetireCartridge тестирует утилизацию картриджа
 func TestOperationService_RetireCartridge(t *testing.T) {
-	setupTestDB(t)
-	defer teardownTestDB(t)
+	testDB := setupTestDB(t)
 
 	cartridgeRepo := NewGORMRepository(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo)
@@ -370,8 +362,7 @@ func TestOperationService_RetireCartridge(t *testing.T) {
 
 // TestAnalyticsService_GetGlobalStats тестирует получение общей статистики
 func TestAnalyticsService_GetGlobalStats(t *testing.T) {
-	setupTestDB(t)
-	defer teardownTestDB(t)
+	testDB := setupTestDB(t)
 
 	cartridgeRepo := NewGORMRepository(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo)
@@ -400,7 +391,7 @@ func TestAnalyticsService_GetGlobalStats(t *testing.T) {
 
 		// Обновляем статус если нужно
 		if td.status != models.CartridgeStatusInUse {
-			testDB.Model(&models.Cartridge{}).Where("id = ?", td.id).Update("status", td.status)
+			require.NoError(t, testDB.Model(&models.Cartridge{}).Where("id = ?", td.id).Update("status", td.status).Error)
 		}
 	}
 
@@ -428,8 +419,7 @@ func TestAnalyticsService_GetGlobalStats(t *testing.T) {
 }
 
 func TestAnalyticsService_GetRefillsStats(t *testing.T) {
-	setupTestDB(t)
-	defer teardownTestDB(t)
+	testDB := setupTestDB(t)
 
 	cartridgeRepo := NewGORMRepository(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo)
@@ -471,8 +461,7 @@ func TestAnalyticsService_GetRefillsStats(t *testing.T) {
 }
 
 func TestOperationService_GenerateAct(t *testing.T) {
-	setupTestDB(t)
-	defer teardownTestDB(t)
+	testDB := setupTestDB(t)
 
 	cartridgeRepo := NewGORMRepository(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo)
@@ -518,8 +507,7 @@ func TestOperationService_GenerateAct(t *testing.T) {
 }
 
 func TestAnalyticsService_ExportRefillsStats(t *testing.T) {
-	setupTestDB(t)
-	defer teardownTestDB(t)
+	testDB := setupTestDB(t)
 
 	cartridgeRepo := NewGORMRepository(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo)
@@ -561,8 +549,7 @@ func TestAnalyticsService_ExportRefillsStats(t *testing.T) {
 }
 
 func TestAnalyticsService_ExportRefillsStats_EmptyPeriodShowsNoDataMessage(t *testing.T) {
-	setupTestDB(t)
-	defer teardownTestDB(t)
+	testDB := setupTestDB(t)
 
 	cartridgeRepo := NewGORMRepository(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo)
@@ -595,8 +582,7 @@ func TestAnalyticsService_ExportRefillsStats_EmptyPeriodShowsNoDataMessage(t *te
 }
 
 func TestOperationService_ExportCartridgeHistory(t *testing.T) {
-	setupTestDB(t)
-	defer teardownTestDB(t)
+	testDB := setupTestDB(t)
 
 	cartridgeRepo := NewGORMRepository(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo)
@@ -631,8 +617,7 @@ func TestOperationService_ExportCartridgeHistory(t *testing.T) {
 }
 
 func TestModelService_ListModelsAndUpsertModel(t *testing.T) {
-	setupTestDB(t)
-	defer teardownTestDB(t)
+	testDB := setupTestDB(t)
 
 	modelSvc := NewModelServiceServer(testDB)
 	ctx := context.Background()
@@ -673,72 +658,20 @@ func findSubstring(s, substr string) bool {
 
 // TestMain запускается перед всеми тестами
 func TestMain(m *testing.M) {
-	// Настраиваем окружение для тестов
-	os.Setenv("LOG_LEVEL", "error")
+	previousLogLevel, hadLogLevel := os.LookupEnv("LOG_LEVEL")
+	if err := os.Setenv("LOG_LEVEL", "error"); err != nil {
+		panic(err)
+	}
 
-	// Запускаем тесты
 	code := m.Run()
 
-	// Выходим с кодом результата
+	if hadLogLevel {
+		if err := os.Setenv("LOG_LEVEL", previousLogLevel); err != nil {
+			panic(err)
+		}
+	} else if err := os.Unsetenv("LOG_LEVEL"); err != nil {
+		panic(err)
+	}
+
 	os.Exit(code)
-}
-
-func fetchAll(urls []string) map[string]string {
-	results := make(map[string]string)
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-
-	for _, url := range urls {
-		wg.Add(1)
-		go func(u string) {
-			defer wg.Done()
-			// Обработка паники в http.Get
-			defer func() {
-				if r := recover(); r != nil {
-					mu.Lock()
-					results[u] = ""
-					mu.Unlock()
-				}
-			}()
-
-			resp, err := http.Get(u)
-			if err != nil {
-				mu.Lock()
-				results[u] = ""
-				mu.Unlock()
-				return
-			}
-			defer resp.Body.Close()
-
-			if resp.StatusCode != http.StatusOK {
-				mu.Lock()
-				results[u] = ""
-				mu.Unlock()
-				return
-			}
-
-			body, err := io.ReadAll(resp.Body)
-			if err != nil {
-				mu.Lock()
-				results[u] = ""
-				mu.Unlock()
-				return
-			}
-
-			mu.Lock()
-			results[u] = string(body)
-			mu.Unlock()
-		}(url)
-	}
-
-	wg.Wait()
-	return results
-}
-
-func TestXXX(t *testing.T) {
-	urls := []string{"https://example.com", "https://golang.org", "https://invalid.url"}
-	results := fetchAll(urls)
-	for url, body := range results {
-		fmt.Printf("URL: %s, Body length: %d\n", url, len(body))
-	}
 }

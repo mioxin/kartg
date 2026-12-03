@@ -3,6 +3,8 @@ package service_test
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/mioxin/kartg/api/proto"
@@ -27,6 +29,15 @@ func TestE2E_FullCartridgeLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Не удалось создать тестовую БД: %v", err)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("Не удалось получить SQL-подключение: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := sqlDB.Close(); err != nil {
+			t.Errorf("Не удалось закрыть тестовую БД: %v", err)
+		}
+	})
 
 	// Миграция
 	if err := db.AutoMigrate(&models.Cartridge{}, &models.Transaction{}, &models.CartridgeModel{}); err != nil {
@@ -168,13 +179,71 @@ func TestE2E_FullCartridgeLifecycle(t *testing.T) {
 	t.Log("✅ E2E тест успешно завершен!")
 }
 
-// TestE2E_ConcurrentOperations тестирует конкурентные операции
-// Примечание: SQLite в памяти имеет ограничения при конкурентном доступе
+// TestE2E_ConcurrentOperations тестирует конкурентные операции.
 func TestE2E_ConcurrentOperations(t *testing.T) {
-	t.Skip("Пропущено: SQLite в памяти имеет ограничения при конкурентном доступе")
+	dbPath := filepath.Join(t.TempDir(), "concurrent.db")
+	db, err := database.New(database.Config{DBPath: dbPath, LogLevel: "error"})
+	if err != nil {
+		t.Fatalf("Не удалось создать тестовую БД: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("Не удалось получить SQL-подключение: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := sqlDB.Close(); err != nil {
+			t.Errorf("Не удалось закрыть тестовую БД: %v", err)
+		}
+	})
 
-	// Тест требует файловую БД для корректной работы конкурентности
-	// Для продакшена используйте WAL режим с файловой БД
+	if err := db.AutoMigrate(
+		&models.Cartridge{},
+		&models.Transaction{},
+		&models.CartridgeModel{},
+	); err != nil {
+		t.Fatalf("Ошибка миграции: %v", err)
+	}
+
+	ctx := context.Background()
+	operationSvc := service.NewOperationServiceServer(db, testCustomer, testSupplier)
+	cartridgeSvc := service.NewCartridgeServiceServer(service.NewGORMRepository(db))
+
+	const cartridgeID = "CONCURRENT-001"
+	if _, err := cartridgeSvc.RegisterCartridge(ctx, &proto.RegisterCartridgeRequest{
+		Id: cartridgeID, Model: "HP 12A",
+	}); err != nil {
+		t.Fatalf("Не удалось создать картридж: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	errorsCh := make(chan error, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, err := operationSvc.SendToRefill(ctx, &proto.SendToRefillRequest{CartridgeId: cartridgeID})
+		errorsCh <- err
+	}()
+	go func() {
+		defer wg.Done()
+		_, err := operationSvc.SendToRefill(ctx, &proto.SendToRefillRequest{CartridgeId: cartridgeID})
+		errorsCh <- err
+	}()
+	wg.Wait()
+	close(errorsCh)
+
+	var successCount int
+	var errorCount int
+	for err := range errorsCh {
+		if err == nil {
+			successCount++
+		} else {
+			errorCount++
+		}
+	}
+
+	if successCount != 1 || errorCount != 1 {
+		t.Fatalf("Ожидался один успешный send и одна ошибка повторной операции: success=%d error=%d", successCount, errorCount)
+	}
 }
 
 // TestE2E_DatabaseIntegrity тестирует целостность данных при обрыве
@@ -186,6 +255,15 @@ func TestE2E_DatabaseIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Не удалось создать тестовую БД: %v", err)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("Не удалось получить SQL-подключение: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := sqlDB.Close(); err != nil {
+			t.Errorf("Не удалось закрыть тестовую БД: %v", err)
+		}
+	})
 
 	if err := db.AutoMigrate(&models.Cartridge{}, &models.Transaction{}); err != nil {
 		t.Fatalf("Ошибка миграции: %v", err)
@@ -232,7 +310,9 @@ func TestE2E_DatabaseIntegrity(t *testing.T) {
 
 	// Проверяем целостность: количество транзакций должно соответствовать
 	var txCount int64
-	db.Model(&models.Transaction{}).Count(&txCount)
+	if err := db.Model(&models.Transaction{}).Count(&txCount).Error; err != nil {
+		t.Fatalf("Не удалось подсчитать транзакции: %v", err)
+	}
 
 	expectedTxCount := int64(3) // Регистрация + Отправка + Прием
 	if txCount != expectedTxCount {

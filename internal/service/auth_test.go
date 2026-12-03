@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/mioxin/kartg/api/proto"
 	"github.com/mioxin/kartg/internal/models"
 	"golang.org/x/crypto/bcrypt"
@@ -16,8 +18,7 @@ import (
 
 // TestAuthService_Login тестирует аутентификацию пользователя
 func TestAuthService_Login(t *testing.T) {
-	setupTestDB(t)
-	defer teardownTestDB(t)
+	testDB := setupTestDB(t)
 
 	authSvc := NewAuthServiceServer(AuthConfig{
 		DB:         testDB,
@@ -34,7 +35,7 @@ func TestAuthService_Login(t *testing.T) {
 		FullName: "Test User",
 		Role:     "user",
 	}
-	testDB.Create(&testUser)
+	require.NoError(t, testDB.Create(&testUser).Error)
 
 	// Создаем пользователя с пустым паролем
 	emptyPassUser := models.User{
@@ -43,7 +44,7 @@ func TestAuthService_Login(t *testing.T) {
 		FullName: "Empty Pass User",
 		Role:     "user",
 	}
-	testDB.Create(&emptyPassUser)
+	require.NoError(t, testDB.Create(&emptyPassUser).Error)
 
 	tests := []struct {
 		name     string
@@ -102,8 +103,7 @@ func TestAuthService_Login(t *testing.T) {
 
 // TestAuthService_RegisterUser тестирует регистрацию пользователя
 func TestAuthService_RegisterUser(t *testing.T) {
-	setupTestDB(t)
-	defer teardownTestDB(t)
+	testDB := setupTestDB(t)
 
 	authSvc := NewAuthServiceServer(AuthConfig{
 		DB:         testDB,
@@ -132,7 +132,7 @@ func TestAuthService_RegisterUser(t *testing.T) {
 		FullName: "Existing User",
 		Role:     "user",
 	}
-	testDB.Create(&existingUser)
+	require.NoError(t, testDB.Create(&existingUser).Error)
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -171,8 +171,7 @@ func TestAuthService_RegisterUser(t *testing.T) {
 
 // TestAuthService_ValidateToken тестирует валидацию JWT токена
 func TestAuthService_ValidateToken(t *testing.T) {
-	setupTestDB(t)
-	defer teardownTestDB(t)
+	testDB := setupTestDB(t)
 
 	authSvc := NewAuthServiceServer(AuthConfig{
 		DB:         testDB,
@@ -187,7 +186,7 @@ func TestAuthService_ValidateToken(t *testing.T) {
 		FullName: "Token User",
 		Role:     "user",
 	}
-	testDB.Create(&user)
+	require.NoError(t, testDB.Create(&user).Error)
 
 	// Генерируем токен
 	token, err := authSvc.generateToken(user)
@@ -235,8 +234,7 @@ func TestAuthService_ValidateToken(t *testing.T) {
 
 // TestAuthService_GetCurrentUser тестирует получение текущего пользователя
 func TestAuthService_GetCurrentUser(t *testing.T) {
-	setupTestDB(t)
-	defer teardownTestDB(t)
+	testDB := setupTestDB(t)
 
 	authSvc := NewAuthServiceServer(AuthConfig{
 		DB:         testDB,
@@ -251,7 +249,7 @@ func TestAuthService_GetCurrentUser(t *testing.T) {
 		FullName: "Current User",
 		Role:     "admin",
 	}
-	testDB.Create(&user)
+	require.NoError(t, testDB.Create(&user).Error)
 
 	tests := []struct {
 		name          string

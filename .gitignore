@@ -44,3 +44,5 @@ Thumbs.db
 .env.local
 act.md
 package*.json
+.github/instructions
+.agents

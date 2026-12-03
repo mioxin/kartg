@@ -1,65 +1,16 @@
 package gateway
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
-
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 )
-
-// BenchmarkOldCreateConnectionPerRequest бенчмарк старой версии (создание подключения на каждый запрос)
-func BenchmarkOldCreateConnectionPerRequest(b *testing.B) {
-	ctx := context.Background()
-	grpcAddress := "localhost:50051"
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		// Старый подход: создание подключения на каждый запрос
-		// nolint:staticcheck // grpc.DialContext устарел, но будет поддерживаться в 1.x
-		conn, err := grpc.DialContext(ctx, grpcAddress, grpc.WithTransportCredentials(insecure.NewCredentials()))
-		if err != nil {
-			b.Fatal(err)
-		}
-
-		// Эмуляция работы
-		time.Sleep(1 * time.Millisecond)
-
-		conn.Close()
-	}
-}
-
-// BenchmarkNewPooledConnection бенчмарк новой версии (пул подключений)
-func BenchmarkNewPooledConnection(b *testing.B) {
-	ctx := context.Background()
-	grpcAddress := "localhost:50051"
-
-	// Новый подход: одно подключение на все запросы
-	// nolint:staticcheck // grpc.DialContext устарел, но будет поддерживаться в 1.x
-	conn, err := grpc.DialContext(ctx, grpcAddress,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithDefaultCallOptions(grpc.WaitForReady(true)),
-	)
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer conn.Close()
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		// Новый подход: используем существующее подключение
-		// Эмуляция работы
-		time.Sleep(1 * time.Millisecond)
-	}
-}
 
 // BenchmarkParseDate бенчмарк парсинга дат
 func BenchmarkParseDate(b *testing.B) {
 	dateStr := "2024-01-15"
 
+	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, err := parseDate(dateStr)
@@ -73,6 +24,7 @@ func BenchmarkParseDate(b *testing.B) {
 func BenchmarkParseDateInvalid(b *testing.B) {
 	dateStr := "invalid-date"
 
+	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, err := parseDate(dateStr)
@@ -85,28 +37,26 @@ func BenchmarkParseDateInvalid(b *testing.B) {
 // BenchmarkSendFile бенчмарк отправки файлов
 func BenchmarkSendFile(b *testing.B) {
 	gw := &Gateway{}
-	data := make([]byte, 1024*1024) // 1MB
-	filename := "test.csv"
-	format := "csv"
+	data := make([]byte, 1024*1024)
 
+	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		w := httptest.NewRecorder()
-		gw.sendFile(w, data, filename, format)
+		gw.sendFile(w, data, "test.csv", "csv")
 	}
 }
 
 // BenchmarkSendFileSmall бенчмарк отправки маленьких файлов
 func BenchmarkSendFileSmall(b *testing.B) {
 	gw := &Gateway{}
-	data := make([]byte, 1024) // 1KB
-	filename := "test.csv"
-	format := "csv"
+	data := make([]byte, 1024)
 
+	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		w := httptest.NewRecorder()
-		gw.sendFile(w, data, filename, format)
+		gw.sendFile(w, data, "test.csv", "csv")
 	}
 }
 
@@ -115,13 +65,13 @@ func BenchmarkWithCORS(b *testing.B) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-
 	corsHandler := withCORS(handler)
-	req := httptest.NewRequest("GET", "http://example.com", nil)
-	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "http://example.com", nil)
 
+	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		w := httptest.NewRecorder()
 		corsHandler.ServeHTTP(w, req)
 	}
 }
@@ -131,13 +81,13 @@ func BenchmarkWithCORSOptions(b *testing.B) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-
 	corsHandler := withCORS(handler)
-	req := httptest.NewRequest("OPTIONS", "http://example.com", nil)
-	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodOptions, "http://example.com", nil)
 
+	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		w := httptest.NewRecorder()
 		corsHandler.ServeHTTP(w, req)
 	}
 }
