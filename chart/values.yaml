@@ -68,3 +68,6 @@ tolerations: []
 affinity: {}
 
 terminationGracePeriodSeconds: 35
+
+networkPolicy:
+  enabled: false
