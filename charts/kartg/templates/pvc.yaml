@@ -8,7 +8,7 @@ metadata:
 spec:
   accessModes:
     {{- toYaml .Values.persistence.accessModes | nindent 4 }}
-  {{- if .Values.persistence.storageClassName }}
+  {{- if ne .Values.persistence.storageClassName nil }}
   storageClassName: {{ .Values.persistence.storageClassName | quote }}
   {{- end }}
   resources:

@@ -1,24 +1,66 @@
-# kartg Helm chart
+# KartG Helm chart
 
-This chart deliberately runs one application replica because the application uses SQLite on a single RWO PVC.
+KartG uses SQLite on a ReadWriteOnce volume. The chart runs one replica and replaces the Pod during upgrades.
 
-Create a Secret outside the chart or provide an existing Secret:
+Create a namespace and an application Secret containing `JWT_SECRET` and `ADMIN_PASSWORD`. Keep the Secret and the deployment values in your environment configuration. A local `values.local.yaml` can look like this:
 
-```bash
-kubectl -n kartg create secret generic kartg-secrets \
-  --from-literal=JWT_SECRET="$(openssl rand -base64 32)" \
-  --from-literal=ADMIN_PASSWORD="replace-me"
+```yaml
+image:
+  repository: registry.example.com/team/kartg
+  tag: "1.0.0"
+secret:
+  existingSecret: app-credentials
+persistence:
+  size: 2Gi
 ```
 
-Install:
+Use `image.digest` to pin an image by digest. Set `imagePullSecrets` for a private registry. Set `persistence.existingClaim` to use a preprovisioned PVC in the release namespace. For a PVC created by the chart, omit `persistence.storageClassName` to use the cluster default, or specify the class explicitly. Use `storageClassName: ""` for a classless static volume.
+
+The default Service is ClusterIP. For external access, set `ingress.enabled` and `ingress.host`, then set the ingress class, annotations and TLS Secret if your ingress controller requires them. You can also manage external routing in the cluster configuration.
 
 ```bash
-helm upgrade --install kartg ./charts/kartg \
-  --namespace kartg --create-namespace \
-  --set secret.existingSecret=kartg-secrets \
-  --set image.repository=ghcr.io/example/kartg \
-  --set image.digest=sha256:replace-me \
-  --atomic --timeout 10m
+helm lint ./charts/kartg -f values.local.yaml
+helm upgrade --install kartg ./charts/kartg --namespace <namespace> -f values.local.yaml
 ```
 
-Do not use inline `--set secret.jwtSecret`; production secrets must remain outside version control.
+## Pull-based releases with Flux
+
+GitHub Actions publishes a chart snapshot and `chart/release.yaml` containing the immutable image digest on `deploy/kartg`. The cluster owner maintains the Flux configuration in the environment. The following example assumes the namespace, application Secret and Flux controllers are already available. Set `spec.serviceAccountName` to a service account with Helm permissions in the release namespace if required by your Flux installation.
+
+```yaml
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: kartg-releases
+  namespace: applications
+spec:
+  interval: 1m
+  url: https://git.example.com/team/kartg.git
+  ref:
+    branch: deploy/kartg
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kartg
+  namespace: applications
+spec:
+  interval: 5m
+  chart:
+    spec:
+      chart: ./chart
+      sourceRef:
+        kind: GitRepository
+        name: kartg-releases
+      reconcileStrategy: Revision
+      valuesFiles:
+        - chart/values.yaml
+        - chart/release.yaml
+  values:
+    image:
+      repository: registry.example.com/team/kartg
+    secret:
+      existingSecret: app-credentials
+```
+
+The image repository configured in the cluster must serve the published digest. Use an authenticated Flux source if the Git repository is private.

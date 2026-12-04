@@ -164,35 +164,16 @@ docker compose --profile dev up --build
 
 Chart запускает ровно одну replica с RWO PVC для SQLite и использует один pod для HTTP gateway и статического frontend.
 
-Для production деплой автоматизирован через GitHub Actions и Flux CD. При push в `main` workflow проверяет код, собирает и публикует Docker-образ с immutable digest, затем обновляет ветку `deploy/kartg` chart-ом и digest. Flux отслеживает эту ветку и применяет HelmRelease в кластере. GitHub Actions не хранит kubeconfig и не подключается напрямую к кластеру.
+Workflow публикует образ и снимок Helm chart с digest в ветку `deploy/kartg`. Оператор задаёт адрес образа, хранилище, секреты и входящий трафик в конфигурации своего окружения. Для автодеплоя Flux читает эту ветку через локальные `GitRepository` и `HelmRelease`. GitHub Actions не требует kubeconfig.
 
-Production overlay из `deploy/production/values.yaml` включает Ingress через Traefik для `kartg.mioxin.xyz` и использует существующий PVC `kartg-data`. Перед включением reconciliation в кластере должны быть настроены Flux `GitRepository` с именем `kartg-production`, отслеживающий ветку `deploy/kartg`, и Secret `kartg-secrets` с `JWT_SECRET` и `ADMIN_PASSWORD`. PVC `kartg-data` также должен быть создан заранее. `HelmRelease` ожидает Flux source с указанным именем и ServiceAccount `kartg-helm` с необходимыми RBAC-разрешениями.
-
-Проверить production chart локально можно командами:
+Для ручной установки создайте namespace и Secret с `JWT_SECRET` и `ADMIN_PASSWORD`, затем передайте свой файл `values.local.yaml`. В нём нужно указать как минимум `image.repository`, версию образа и `secret.existingSecret`.
 
 ```bash
-helm lint ./charts/kartg \
-  --set secret.existingSecret=kartg-secrets \
-  --set image.repository=ghcr.io/your-org/kartg \
-  --set image.digest=sha256:replace-me
+helm lint ./charts/kartg -f values.local.yaml
+helm upgrade --install kartg ./charts/kartg --namespace kartg -f values.local.yaml
 ```
 
-Ручная установка chart без Flux остаётся доступной:
-
-```bash
-kubectl create namespace kartg
-kubectl -n kartg create secret generic kartg-secrets \
-  --from-literal=JWT_SECRET="$(openssl rand -base64 32)" \
-  --from-literal=ADMIN_PASSWORD="replace-with-a-production-password"
-
-helm upgrade --install kartg ./charts/kartg \
-  --namespace kartg \
-  --set secret.existingSecret=kartg-secrets \
-  --set image.repository=ghcr.io/your-org/kartg \
-  --set image.digest=sha256:replace-me
-```
-
-Не передавайте production secret через `--set secret.jwtSecret`. Для собственного окружения настройте `ingress.host`, TLS и ingress class в values-файле.
+Примеры локальных настроек и Flux приведены в [документации Helm chart](charts/kartg/README.md).
 
 ---
 
