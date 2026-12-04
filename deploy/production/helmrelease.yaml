@@ -15,9 +15,9 @@ spec:
         name: kartg-production
       reconcileStrategy: Revision
       valuesFiles:
-        - values.yaml
-        - production.yaml
-        - release.yaml
+        - chart/values.yaml
+        - chart/production.yaml
+        - chart/release.yaml
   upgrade:
     remediation:
       retries: 1
