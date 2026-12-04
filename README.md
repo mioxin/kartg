@@ -35,7 +35,10 @@
 
 ### Инфраструктура
 - Docker Compose
-- Makefile для сборки и запуска
+- Kubernetes и Helm
+- Flux CD для production GitOps-деплоя
+- GitHub Actions для тестирования, сборки и продвижения образа
+- Makefile для сборки, запуска и локальных проверок
 
 ---
 
@@ -69,9 +72,9 @@
 При первом запуске приложение создает пользователей:
 
 - `admin` — административная учетная запись. Пароль задается через `ADMIN_PASSWORD`.
-- `user` — создан для совместимости с локальным сценарием. По умолчанию у него пустой пароль и в production он использоваться не должен.
+- `user` — legacy-учетная запись, создаваемая без пароля. Пустой пароль не принимается при входе; для работы администратор должен создать отдельного пользователя с паролем.
 
-Для production задавайте сильный пароль администратора и `JWT_SECRET` длиной не менее 32 символов.
+Для первого входа в production обязательно задайте `ADMIN_PASSWORD` и `JWT_SECRET` длиной не менее 32 символов. Регистрация новых пользователей доступна только аутентифицированному администратору; роль `admin` нельзя назначить через публичный API.
 
 ### JWT токены
 
@@ -161,6 +164,21 @@ docker compose --profile dev up --build
 
 Chart запускает ровно одну replica с RWO PVC для SQLite и использует один pod для HTTP gateway и статического frontend.
 
+Для production деплой автоматизирован через GitHub Actions и Flux CD. При push в `main` workflow проверяет код, собирает и публикует Docker-образ с immutable digest, затем обновляет ветку `deploy/kartg` chart-ом и digest. Flux отслеживает эту ветку и применяет HelmRelease в кластере. GitHub Actions не хранит kubeconfig и не подключается напрямую к кластеру.
+
+Production overlay из `deploy/production/values.yaml` включает Ingress через Traefik для `kartg.mioxin.xyz` и использует существующий PVC `kartg-data`. Перед включением reconciliation в кластере должны быть настроены Flux `GitRepository` с именем `kartg-production`, отслеживающий ветку `deploy/kartg`, и Secret `kartg-secrets` с `JWT_SECRET` и `ADMIN_PASSWORD`. PVC `kartg-data` также должен быть создан заранее. `HelmRelease` ожидает Flux source с указанным именем и ServiceAccount `kartg-helm` с необходимыми RBAC-разрешениями.
+
+Проверить production chart локально можно командами:
+
+```bash
+helm lint ./charts/kartg \
+  --set secret.existingSecret=kartg-secrets \
+  --set image.repository=ghcr.io/your-org/kartg \
+  --set image.digest=sha256:replace-me
+```
+
+Ручная установка chart без Flux остаётся доступной:
+
 ```bash
 kubectl create namespace kartg
 kubectl -n kartg create secret generic kartg-secrets \
@@ -174,7 +192,7 @@ helm upgrade --install kartg ./charts/kartg \
   --set image.digest=sha256:replace-me
 ```
 
-Не передавайте production secret через `--set secret.jwtSecret`. Для доступа извне включите ingress и настройте `ingress.host`, TLS и ingress class в values-файле.
+Не передавайте production secret через `--set secret.jwtSecret`. Для собственного окружения настройте `ingress.host`, TLS и ingress class в values-файле.
 
 ---
 
@@ -237,6 +255,8 @@ kartg/
 │   └── proto/
 ├── charts/
 │   └── kartg/
+├── deploy/
+│   └── production/
 ├── cmd/
 │   └── server/
 ├── data/
@@ -271,6 +291,9 @@ go tool cover -html=coverage.out -o coverage.html
 
 # Конкретный пакет
 go test ./internal/service/... -v
+
+# Полный локальный gate: unit, race, lint и diff check
+make check
 
 # Frontend: проверки и сборка
 cd web
@@ -344,6 +367,12 @@ make gen            # Генерация Go кода из api/proto/service.prot
 ```bash
 go test ./...
 ```
+
+## CI/CD и production deployment
+
+Workflow `.github/workflows/ci-cd.yml` запускается для pull request и push в `main`/`master`. Он выполняет Go tests и lint, frontend lint/typecheck/build, собирает Docker-образ и проверяет Helm chart. При push в `main` образ публикуется в GHCR с тегом commit SHA и digest; deploy job обновляет production chart и digest в ветке `deploy/kartg`.
+
+Flux CD отслеживает эту deployment-ветку и reconciles `HelmRelease`. Для этой схемы кластерные credentials не передаются GitHub Actions. Успешная публикация образа означает, что workflow отправил deployment revision; фактическое состояние приложения проверяется в Flux/Kubernetes.
 
 ---
 
