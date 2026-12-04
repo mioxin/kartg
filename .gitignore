@@ -41,7 +41,7 @@ Thumbs.db
 # Env
 .env
 .env.local
-/values.local.yaml
+/values.override.yaml
 act.md
 package*.json
 .github/instructions

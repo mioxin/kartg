@@ -1,0 +1,25 @@
+# Copy to values.override.yaml before setting environment-specific values.
+image:
+  repository: registry.example.com/team/kartg
+  tag: "1.0.0"
+  # Set digest to pin the image by digest instead of tag.
+  digest: ""
+
+secret:
+  # Reference an existing Secret with JWT_SECRET and ADMIN_PASSWORD.
+  existingSecret: app-credentials
+
+persistence:
+  # Leave empty to let the chart create a claim.
+  existingClaim: ""
+  # Use the default StorageClass, a named class, or "" for a classless volume.
+  storageClassName: null
+  size: 2Gi
+
+ingress:
+  enabled: false
+  className: ""
+  host: kartg.example.com
+  tls:
+    enabled: false
+    secretName: ""

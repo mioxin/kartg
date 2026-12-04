@@ -166,11 +166,16 @@ Chart запускает ровно одну replica с RWO PVC для SQLite и
 
 Workflow публикует образ и снимок Helm chart с digest в ветку `deploy/kartg`. Оператор задаёт адрес образа, хранилище, секреты и входящий трафик в конфигурации своего окружения. Для автодеплоя Flux читает эту ветку через локальные `GitRepository` и `HelmRelease`. GitHub Actions не требует kubeconfig.
 
-Для ручной установки создайте namespace и Secret с `JWT_SECRET` и `ADMIN_PASSWORD`, затем передайте свой файл `values.local.yaml`. В нём нужно указать как минимум `image.repository`, версию образа и `secret.existingSecret`.
+Для ручной установки создайте namespace и Secret с `JWT_SECRET` и `ADMIN_PASSWORD`. Скопируйте нейтральный пример [`values.local.yaml`](values.local.yaml) в `values.override.yaml`. Этот локальный файл исключён из Git.
+
+- `image.repository` и `image.tag` или `image.digest` задают образ.
+- `secret.existingSecret` указывает имя существующего Secret в namespace релиза. Значения секретов храните отдельно.
+- `persistence.existingClaim` подключает существующий PVC. Для нового PVC задайте размер и при необходимости StorageClass.
+- `ingress.enabled` включайте для внешнего доступа. Укажите свой хост, класс Ingress и при необходимости TLS Secret.
 
 ```bash
-helm lint ./charts/kartg -f values.local.yaml
-helm upgrade --install kartg ./charts/kartg --namespace kartg -f values.local.yaml
+helm lint ./charts/kartg -f values.override.yaml
+helm upgrade --install kartg ./charts/kartg --namespace kartg -f values.override.yaml
 ```
 
 Примеры локальных настроек и Flux приведены в [документации Helm chart](charts/kartg/README.md).
