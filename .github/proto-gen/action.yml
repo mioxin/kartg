@@ -4,13 +4,15 @@ runs:
   using: "composite"
   steps:
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
       with:
         go-version: '1.26'
         cache: true
 
     - name: Install protoc
-      uses: arduino/setup-protoc@v3.0.0
+      uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3.0.0
+      with:
+        repo-token: ${{ github.token }}
 
     - name: Instal proto plugins
       shell: bash
