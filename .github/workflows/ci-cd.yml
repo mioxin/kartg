@@ -17,7 +17,7 @@ jobs:
     
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
     - name: Set up Go, protoc, plugins and generate proto
       uses: ./.github/proto-gen
@@ -27,7 +27,7 @@ jobs:
         go test ./... -v -coverprofile=coverage.out
 
     - name: Upload coverage reports
-      uses: codecov/codecov-action@v4
+      uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4
       with:
         file: ./coverage.out
         flags: backend
@@ -40,7 +40,7 @@ jobs:
     
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
     - name: Set up Go, protoc, plugins and generate proto
       uses: ./.github/proto-gen
@@ -58,10 +58,10 @@ jobs:
     
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
     - name: Setup Node.js
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
       with:
         node-version: '22'
         cache: 'npm'
@@ -89,10 +89,10 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
     - name: Setup Node.js
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
       with:
         node-version: '22'
         cache: 'npm'
@@ -121,13 +121,14 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
     - name: Set up Docker Buildx
-      uses: docker/setup-buildx-action@v3
+      uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
     - name: Login to GitHub Container Registry
-      uses: docker/login-action@v3
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
       with:
         registry: ghcr.io
         username: ${{ github.actor }}
@@ -135,11 +136,11 @@ jobs:
 
     - name: Build and push immutable image
       id: build
-      uses: docker/build-push-action@v6
+      uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
       with:
         context: .
         load: true
-        push: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
+        push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         tags: |
           ghcr.io/${{ github.repository }}:${{ github.sha }}
         build-args: |
@@ -153,7 +154,7 @@ jobs:
       run: docker run --rm --entrypoint /app/kartg-server ghcr.io/${{ github.repository }}:${{ github.sha }} --version
 
     - name: Set up Helm
-      uses: azure/setup-helm@v4
+      uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
       with:
         version: v3.17.3
 
@@ -164,16 +165,53 @@ jobs:
           --set image.repository=ghcr.io/${{ github.repository }} \
           --set image.digest=${{ steps.build.outputs.digest }}
 
-  # ==================== Deploy marker ====================
+  # ==================== Promote to Flux ====================
   deploy:
     name: Deploy via GitOps
     runs-on: ubuntu-latest
     needs: [build-docker]
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    concurrency:
+      group: kartg-production
+      cancel-in-progress: false
 
     steps:
-    - name: Require external GitOps reconcile
+    - name: Checkout source
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+    - name: Promote chart and verified image together
+      shell: bash
+      env:
+        IMAGE_DIGEST: ${{ needs.build-docker.outputs.digest }}
       run: |
-        echo "Image built and pushed: ghcr.io/${{ github.repository }}:${{ github.sha }}"
-        echo "Digest: ${{ needs.build-docker.outputs.digest }}"
-        echo "Configure Argo CD or a Helm GitOps reconciler to promote this digest."
+        [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+        branch=deploy/kartg
+        target="$RUNNER_TEMP/kartg-production"
+        if git ls-remote --exit-code origin "refs/heads/$branch"; then
+          git fetch --no-tags origin "refs/heads/$branch"
+          git worktree add --detach "$target" FETCH_HEAD
+        else
+          status=$?
+          [[ "$status" == 2 ]] || exit "$status"
+          git worktree add --detach "$target" "$GITHUB_SHA"
+          git -C "$target" switch --orphan "$branch"
+        fi
+
+        mkdir -p "$target/chart"
+        rsync -a --delete charts/kartg/ "$target/chart/"
+        install -m 0644 deploy/production/helmrelease.yaml "$target/helmrelease.yaml"
+        install -m 0644 deploy/production/values.yaml "$target/chart/production.yaml"
+        printf 'image:\n  digest: "%s"\n' "$IMAGE_DIGEST" > "$target/chart/release.yaml"
+        printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - helmrelease.yaml\n' > "$target/kustomization.yaml"
+        git -C "$target" add -- chart helmrelease.yaml kustomization.yaml
+        if git -C "$target" diff --cached --quiet; then
+          exit 0
+        fi
+        git -C "$target" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+          commit -m "Deploy KartG $GITHUB_SHA"
+        main_tip=$(git ls-remote origin refs/heads/main | cut -f1)
+        if [[ "$main_tip" == "$GITHUB_SHA" ]]; then
+          git -C "$target" push origin "HEAD:refs/heads/$branch"
+        fi
