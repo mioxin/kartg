@@ -642,6 +642,36 @@ func TestModelService_ListModelsAndUpsertModel(t *testing.T) {
 	}
 }
 
+func TestCalculatePagination(t *testing.T) {
+	tests := []struct {
+		name       string
+		page       int32
+		pageSize   int32
+		wantOffset int
+		wantLimit  int
+	}{
+		{name: "defaults for invalid values", page: 0, pageSize: 0, wantOffset: 0, wantLimit: 50},
+		{name: "page size is capped", page: 1, pageSize: 500, wantOffset: 0, wantLimit: 100},
+		{name: "offset is calculated", page: 3, pageSize: 25, wantOffset: 50, wantLimit: 25},
+		{name: "maximum page does not overflow", page: 2147483647, pageSize: 100, wantLimit: 100},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			offset, limit := calculatePagination(tt.page, tt.pageSize)
+			if limit != tt.wantLimit {
+				t.Errorf("limit: got %d, want %d", limit, tt.wantLimit)
+			}
+			if tt.wantOffset != 0 && offset != tt.wantOffset {
+				t.Errorf("offset: got %d, want %d", offset, tt.wantOffset)
+			}
+			if tt.name == "maximum page does not overflow" && offset < 0 {
+				t.Errorf("offset must not be negative: %d", offset)
+			}
+		})
+	}
+}
+
 // contains проверяет, содержит ли строка подстроку
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && (s == substr || len(s) > len(substr) && findSubstring(s, substr))
