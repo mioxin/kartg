@@ -86,7 +86,7 @@ spec:
         {{- if .Values.persistence.enabled }}
         - name: data
           persistentVolumeClaim:
-            claimName: {{ include "kartg.fullname" . }}-data
+            claimName: {{ default (printf "%s-data" (include "kartg.fullname" .)) .Values.persistence.existingClaim | quote }}
         {{- end }}
         - name: tmp
           emptyDir: {}

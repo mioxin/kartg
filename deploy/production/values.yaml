@@ -1,0 +1,12 @@
+image:
+  repository: ghcr.io/mioxin/kartg
+secret:
+  existingSecret: kartg-secrets
+persistence:
+  existingClaim: kartg-data
+ingress:
+  enabled: true
+  className: traefik
+  host: kartg.mioxin.xyz
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure

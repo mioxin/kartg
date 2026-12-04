@@ -49,6 +49,7 @@ secret:
 
 persistence:
   enabled: true
+  existingClaim: ""
   storageClassName: ""
   accessModes:
     - ReadWriteOnce

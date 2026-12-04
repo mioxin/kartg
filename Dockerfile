@@ -3,7 +3,7 @@
 FROM golang:1.26-alpine AS backend
 WORKDIR /src
 
-RUN apk add --no-cache git make protoc build-base ca-certificates
+RUN apk add --no-cache git make protoc protobuf-dev build-base ca-certificates
 COPY go.mod ./
 RUN go mod download
 COPY . .
