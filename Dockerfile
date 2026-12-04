@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.26-alpine AS backend
+FROM golang:1.27.4-alpine AS backend
 WORKDIR /src
 
 RUN apk add --no-cache git make protoc protobuf-dev build-base ca-certificates

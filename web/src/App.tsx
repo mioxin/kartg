@@ -9,6 +9,7 @@ import { ChangePasswordModal } from './components/ChangePasswordModal'
 import { RegisterUserModal } from './components/RegisterUserModal'
 import { useCartridgeStore } from './store/cartridgeStore'
 import { useAuthStore } from './store/authStore'
+import { authApi } from './api/api'
 
 // Компонент для защиты роутов
 interface ProtectedRouteProps {
@@ -30,12 +31,24 @@ const AppNav: React.FC = () => {
   const navigate = useNavigate()
   const { isAuthenticated, user, logout } = useAuthStore()
 
+  React.useEffect(() => {
+    authApi.getCurrentUser().then((user) => {
+      useAuthStore.setState({ isAuthenticated: true, token: null, user })
+    }).catch(() => {
+      useAuthStore.getState().logout()
+    })
+  }, [])
+
   const [showChangePassword, setShowChangePassword] = React.useState(false)
   const [showRegisterUser, setShowRegisterUser] = React.useState(false)
 
-  const handleLogout = () => {
-    logout()
-    navigate('/login')
+  const handleLogout = async () => {
+    try {
+      await authApi.logout()
+    } finally {
+      logout()
+      navigate('/login')
+    }
   }
 
   return (

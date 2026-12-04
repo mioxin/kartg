@@ -3,6 +3,7 @@ import axios from 'axios'
 const API_BASE_URL = '/api/v1'
 
 export const api = axios.create({
+  withCredentials: true,
   baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
@@ -11,18 +12,10 @@ export const api = axios.create({
 
 import { useAuthStore } from '../store/authStore'
 
-// Request interceptor для добавления токена в Authorization header
+// Bearer header support is kept for non-browser API clients; browser requests use HttpOnly cookie.
 api.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('token')
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`
-    }
-    return config
-  },
-  (error) => {
-    return Promise.reject(error)
-  }
+  (config) => config,
+  (error) => Promise.reject(error)
 )
 
 // Response interceptor для сброса авторизации при 401.
@@ -212,7 +205,8 @@ export const authApi = {
     return response.data
   },
 
-  logout: () => {
+  logout: async () => {
+    await api.post('/auth/logout')
     localStorage.removeItem('token')
     localStorage.removeItem('user')
   },

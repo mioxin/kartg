@@ -38,16 +38,17 @@ var (
 
 // Config содержит конфигурацию сервера
 type Config struct {
-	DBPath        string
-	GRPCPort      string
-	HTTPPort      string
-	LogLevel      string
-	JWTSecret     string
-	AdminPassword string
-	Lang          string
-	Customer      string
-	Supplier      string
-	Version       bool
+	DBPath              string
+	GRPCPort            string
+	HTTPPort            string
+	LogLevel            string
+	JWTSecret           string
+	AdminPassword       string
+	TrustedIngressPeers []string
+	Lang                string
+	Customer            string
+	Supplier            string
+	Version             bool
 }
 
 // loadConfig загружает конфигурацию из флагов и переменных окружения
@@ -100,17 +101,25 @@ func loadConfig() *Config {
 		actualLang = defaultLang
 	}
 
+	trustedIngressPeers := make([]string, 0)
+	for _, peer := range strings.Split(getEnv("TRUSTED_INGRESS_PEERS", ""), ",") {
+		if peer = strings.TrimSpace(peer); peer != "" {
+			trustedIngressPeers = append(trustedIngressPeers, peer)
+		}
+	}
+
 	return &Config{
-		DBPath:        *dbPath,
-		GRPCPort:      *grpcPort,
-		HTTPPort:      *httpPort,
-		LogLevel:      *logLevel,
-		JWTSecret:     *jwtSecret,
-		AdminPassword: *adminPassword,
-		Lang:          actualLang,
-		Customer:      *customer,
-		Supplier:      *supplier,
-		Version:       *version,
+		DBPath:              *dbPath,
+		GRPCPort:            *grpcPort,
+		HTTPPort:            *httpPort,
+		LogLevel:            *logLevel,
+		JWTSecret:           *jwtSecret,
+		AdminPassword:       *adminPassword,
+		TrustedIngressPeers: trustedIngressPeers,
+		Lang:                actualLang,
+		Customer:            *customer,
+		Supplier:            *supplier,
+		Version:             *version,
 	}
 }
 
@@ -144,6 +153,10 @@ func validateConfig(cfg *Config) error {
 		return fmt.Errorf("JWT_SECRET must be at least 32 characters long for security")
 	}
 
+	if getEnv("KARTG_ENV", "") == "production" && cfg.AdminPassword == "" {
+		return fmt.Errorf("ADMIN_PASSWORD is required in production")
+	}
+
 	return nil
 }
 
@@ -156,6 +169,9 @@ func createDefaultAdmin(db *gorm.DB, adminPassword string) error {
 		// Создаем пользователя admin с паролем из CLI или пустым
 		password := ""
 		if adminPassword != "" {
+			if err := service.ValidatePassword(adminPassword); err != nil {
+				return fmt.Errorf("invalid admin password: %w", err)
+			}
 			// Хешируем пароль из CLI
 			hashedPassword, err := bcrypt.GenerateFromPassword([]byte(adminPassword), bcrypt.DefaultCost)
 			if err != nil {
@@ -185,6 +201,9 @@ func createDefaultAdmin(db *gorm.DB, adminPassword string) error {
 
 	// Пользователь уже существует - обновляем пароль если указан новый
 	if adminPassword != "" {
+		if err := service.ValidatePassword(adminPassword); err != nil {
+			return fmt.Errorf("invalid admin password: %w", err)
+		}
 		var admin models.User
 		result := db.Where("username = ?", "admin").First(&admin)
 		if result.Error == nil {
@@ -192,7 +211,12 @@ func createDefaultAdmin(db *gorm.DB, adminPassword string) error {
 			if err != nil {
 				return fmt.Errorf("failed to hash new admin password: %w", err)
 			}
-			db.Model(&admin).Update("password", string(hashedPassword))
+			if err := db.Model(&admin).Updates(map[string]interface{}{
+				"password":         string(hashedPassword),
+				"password_version": admin.PasswordVersion + 1,
+			}).Error; err != nil {
+				return fmt.Errorf("failed to update admin password: %w", err)
+			}
 			slog.Info("🔄 Обновлен пароль пользователя admin")
 		}
 	}
@@ -202,6 +226,10 @@ func createDefaultAdmin(db *gorm.DB, adminPassword string) error {
 
 // createDefaultUser создает пользователя user с пустым паролем
 func createDefaultUser(db *gorm.DB) error {
+	if getEnv("KARTG_ENV", "") == "production" {
+		return nil
+	}
+
 	var count int64
 	db.Model(&models.User{}).Where("username = ? AND deleted_at IS NULL", "user").Count(&count)
 
@@ -274,7 +302,7 @@ func runServers(ctx context.Context, cfg *Config, db *gorm.DB) (<-chan error, <-
 	grpcServer := grpc.NewServer(
 		grpc.ChainUnaryInterceptor(
 			service.LoggingInterceptor,
-			service.AuthInterceptor([]byte(cfg.JWTSecret)),
+			service.AuthInterceptor([]byte(cfg.JWTSecret), db),
 			service.RecoveryInterceptor,
 		),
 		grpc.KeepaliveParams(keepalive.ServerParameters{
@@ -339,9 +367,10 @@ func runServers(ctx context.Context, cfg *Config, db *gorm.DB) (<-chan error, <-
 			webRoot = ""
 		}
 		gw, err := gateway.NewGateway(ctx, gateway.Config{
-			GRPCAddress: "localhost" + grpcAddr,
-			HTTPAddress: httpAddr,
-			WebRoot:     webRoot,
+			GRPCAddress:         "localhost" + grpcAddr,
+			HTTPAddress:         httpAddr,
+			WebRoot:             webRoot,
+			TrustedIngressPeers: cfg.TrustedIngressPeers,
 			ReadinessCheck: func() error {
 				sqlDB, err := db.DB()
 				if err != nil {

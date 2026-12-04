@@ -38,7 +38,7 @@ export const LoginPage: React.FC = () => {
       localStorage.setItem(STORAGE_KEY, username)
       
       const response = await authApi.login(username, password)
-      login(response.token, response.user)
+      login('', response.user)
       navigate('/')
     } catch (err: any) {
       setError(err.response?.data?.message || 'Ошибка при входе. Проверьте логин и пароль.')
@@ -91,7 +91,7 @@ export const LoginPage: React.FC = () => {
 
             <div>
               <label htmlFor="password" className="block text-sm font-medium text-gray-700">
-                Пароль <span className="text-gray-400 font-normal">(необязательно)</span>
+                Пароль <span className="text-gray-400 font-normal"></span>
               </label>
               <div className="mt-1">
                 <input
@@ -102,7 +102,7 @@ export const LoginPage: React.FC = () => {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="appearance-none block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="Оставьте пустым, если пароль не установлен"
+                  placeholder="Минимум 12 символов"
                 />
               </div>
             </div>

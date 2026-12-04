@@ -297,6 +297,11 @@ service AuthService {
     option (google.api.http) = {get: "/api/v1/auth/me"};
   }
 
+  // Выйти и отозвать текущую сессию
+  rpc Logout(google.protobuf.Empty) returns (google.protobuf.Empty) {
+    option (google.api.http) = {post: "/api/v1/auth/logout" body: "*"};
+  }
+
   // Сменить пароль текущего пользователя
   rpc ChangePassword(ChangePasswordRequest) returns (ChangePasswordResponse) {
     option (google.api.http) = {

@@ -4,6 +4,11 @@ import (
 	"context"
 	"testing"
 
+	"github.com/golang-jwt/jwt/v5"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/types/known/emptypb"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/mioxin/kartg/api/proto"
@@ -19,6 +24,99 @@ import (
 // const userIDKey contextKey = "user_id"
 
 // TestAuthService_Login тестирует аутентификацию пользователя
+func TestLoginAttemptKey(t *testing.T) {
+	t.Run("spoofed forwarding metadata is ignored", func(t *testing.T) {
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+			"x-forwarded-for", "198.51.100.1",
+			"x-real-ip", "192.0.2.1",
+		))
+		require.Equal(t, "limited-user", loginAttemptKey(ctx, "limited-user"))
+	})
+
+	t.Run("trusted forwarding metadata is used", func(t *testing.T) {
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+			"x-trusted-ingress", "true",
+			"x-forwarded-for", "198.51.100.1, 10.0.0.1",
+		))
+		require.Equal(t, "limited-user@198.51.100.1", loginAttemptKey(ctx, "limited-user"))
+	})
+
+	t.Run("invalid trusted IP falls back to username", func(t *testing.T) {
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+			"x-trusted-ingress", "true",
+			"x-real-ip", "not-an-ip",
+		))
+		require.Equal(t, "limited-user", loginAttemptKey(ctx, "limited-user"))
+	})
+}
+
+func TestAuthSecurityPolicy(t *testing.T) {
+	testDB := setupTestDB(t)
+	authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
+
+	t.Run("weak passwords are rejected", func(t *testing.T) {
+		require.Error(t, validatePassword("short"))
+		require.Error(t, validatePassword("1234567890123456789012345678901234567890123456789012345678901234567890123"))
+		require.NoError(t, validatePassword("StrongPassword-123"))
+	})
+
+	t.Run("registration ignores requested admin role", func(t *testing.T) {
+		admin := models.User{Username: "security-admin", Password: "hashed", Role: "admin"}
+		require.NoError(t, testDB.Create(&admin).Error)
+		ctx := context.WithValue(context.Background(), userKey, admin.ID)
+		response, err := authSvc.RegisterUser(ctx, &proto.RegisterUserRequest{
+			Username: "security-user",
+			Password: "StrongPassword-123",
+			Role:     "admin",
+		})
+		require.NoError(t, err)
+		require.Equal(t, "user", response.Role)
+	})
+
+	t.Run("login is rate limited by username", func(t *testing.T) {
+		user := models.User{Username: "limited-user", Password: "", Role: "user"}
+		require.NoError(t, testDB.Create(&user).Error)
+		for range 5 {
+			_, err := authSvc.Login(context.Background(), &proto.LoginRequest{Username: user.Username, Password: "wrong-password"})
+			require.Equal(t, codes.Unauthenticated, status.Code(err))
+		}
+		_, err := authSvc.Login(context.Background(), &proto.LoginRequest{Username: user.Username, Password: "wrong-password"})
+		require.Equal(t, codes.ResourceExhausted, status.Code(err))
+	})
+}
+
+func TestLoginRateLimitForwardedIPs(t *testing.T) {
+	t.Run("trusted ingress IP is rate limited", func(t *testing.T) {
+		testDB := setupTestDB(t)
+		authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
+		ctxForAttempt := func() context.Context {
+			return metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-forwarded-for", "203.0.113.10", "x-trusted-ingress", "true"))
+		}
+
+		for i := 1; i <= 5; i++ {
+			_, err := authSvc.Login(ctxForAttempt(), &proto.LoginRequest{Username: "trusted-limited", Password: "wrong-password"})
+			require.Equal(t, codes.Unauthenticated, status.Code(err), "attempt %d", i)
+		}
+		_, err := authSvc.Login(ctxForAttempt(), &proto.LoginRequest{Username: "trusted-limited", Password: "wrong-password"})
+		require.Equal(t, codes.ResourceExhausted, status.Code(err))
+	})
+
+	t.Run("spoofed forwarded IP is ignored", func(t *testing.T) {
+		testDB := setupTestDB(t)
+		authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
+
+		for i := 1; i <= 5; i++ {
+			ip := "198.51.100." + string(rune('0'+i))
+			ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-forwarded-for", ip))
+			_, err := authSvc.Login(ctx, &proto.LoginRequest{Username: "spoof-limited", Password: "wrong-password"})
+			require.Equal(t, codes.Unauthenticated, status.Code(err), "attempt %d", i)
+		}
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-forwarded-for", "203.0.113.201"))
+		_, err := authSvc.Login(ctx, &proto.LoginRequest{Username: "spoof-limited", Password: "wrong-password"})
+		require.Equal(t, codes.ResourceExhausted, status.Code(err))
+	})
+}
+
 func TestAuthService_Login(t *testing.T) {
 	testDB := setupTestDB(t)
 
@@ -30,7 +128,7 @@ func TestAuthService_Login(t *testing.T) {
 	ctx := context.Background()
 
 	// Создаем тестового пользователя
-	hashedPassword, _ := bcrypt.GenerateFromPassword([]byte("password123"), bcrypt.DefaultCost)
+	hashedPassword, _ := bcrypt.GenerateFromPassword([]byte("StrongPassword-123"), bcrypt.DefaultCost)
 	testUser := models.User{
 		Username: "testuser",
 		Password: string(hashedPassword),
@@ -54,12 +152,12 @@ func TestAuthService_Login(t *testing.T) {
 		password string
 		wantErr  bool
 	}{
-		{"Успешный вход", "testuser", "password123", false},
+		{"Успешный вход", "testuser", "StrongPassword-123", false},
 		{"Вход без настроенного пароля запрещён", "emptypass", "", true},
 		{"Вход без предоставленного пароля запрещён", "testuser", "", true},
 		{"Неверный пароль", "testuser", "wrongpassword", true},
-		{"Пользователь не найден", "nonexistent", "password123", true},
-		{"Пустой username", "", "password123", true},
+		{"Пользователь не найден", "nonexistent", "StrongPassword-123", true},
+		{"Пустой username", "", "StrongPassword-123", true},
 	}
 
 	for _, tt := range tests {
@@ -120,7 +218,7 @@ func TestAuthService_RegisterUser(t *testing.T) {
 	adminContext := context.WithValue(ctx, userKey, admin.ID)
 
 	t.Run("Только администратор может создавать пользователей", func(t *testing.T) {
-		request := &proto.RegisterUserRequest{Username: "new-account", Password: "test-password"}
+		request := &proto.RegisterUserRequest{Username: "new-account", Password: "StrongPassword-123"}
 		_, err := authSvc.RegisterUser(ctx, request)
 		require.Equal(t, codes.Unauthenticated, status.Code(err))
 		_, err = authSvc.RegisterUser(context.WithValue(ctx, userKey, regular.ID), request)
@@ -135,9 +233,9 @@ func TestAuthService_RegisterUser(t *testing.T) {
 		role     string
 		wantErr  bool
 	}{
-		{"Успешная регистрация", "newuser", "password123", "New User", "user", false},
-		{"Регистрация с пустой ролью", "admin2", "password123", "Admin Two", "", false},
-		{"Дубликат username", "existinguser", "password123", "Existing User", "user", true},
+		{"Успешная регистрация", "newuser", "StrongPassword-123", "New User", "user", false},
+		{"Регистрация с пустой ролью", "admin2", "StrongPassword-123", "Admin Two", "", false},
+		{"Дубликат username", "existinguser", "StrongPassword-123", "Existing User", "user", true},
 	}
 
 	// Создаем существующего пользователя
@@ -245,6 +343,155 @@ func TestAuthService_ValidateToken(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAuthTokenRevocationAndAlgorithm(t *testing.T) {
+	testDB := setupTestDB(t)
+	authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
+	user := models.User{Username: "revoked-user", Password: "hashed", Role: "user", PasswordVersion: 0}
+	require.NoError(t, testDB.Create(&user).Error)
+
+	token, err := authSvc.generateToken(user)
+	require.NoError(t, err)
+	_, err = authSvc.ValidateToken(token)
+	require.NoError(t, err)
+
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte("NewStrongPassword-123"), bcrypt.DefaultCost)
+	require.NoError(t, err)
+	require.NoError(t, testDB.Model(&user).Updates(map[string]interface{}{
+		"password":         hashedPassword,
+		"password_version": 1,
+	}).Error)
+
+	_, err = authSvc.ValidateToken(token)
+	require.Error(t, err)
+
+	hs512Token := jwt.NewWithClaims(jwt.SigningMethodHS512, jwt.MapClaims{"user_id": float64(user.ID), "password_version": float64(1), "exp": 4102444800})
+	hs512TokenString, err := hs512Token.SignedString([]byte("test-secret-key-longer-than-32-characters"))
+	require.NoError(t, err)
+	_, err = validateToken(hs512TokenString, []byte("test-secret-key-longer-than-32-characters"), testDB)
+	require.Error(t, err)
+
+	t.Run("malformed user_id is rejected", func(t *testing.T) {
+		token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"user_id": 1.5, "password_version": float64(1), "exp": 4102444800})
+		tokenString, err := token.SignedString([]byte("test-secret-key-longer-than-32-characters"))
+		require.NoError(t, err)
+		_, err = validateToken(tokenString, []byte("test-secret-key-longer-than-32-characters"), testDB)
+		require.Error(t, err)
+	})
+}
+
+func TestLogoutRevokesCurrentTokenAndDirectPasswordVersionChanges(t *testing.T) {
+	testDB := setupTestDB(t)
+	secret := []byte("test-secret-key-longer-than-32-characters")
+	authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: string(secret), TokenHours: 24})
+	user := models.User{Username: "logout-user", Password: "hashed", Role: "user", PasswordVersion: 0}
+	require.NoError(t, testDB.Create(&user).Error)
+
+	token, err := authSvc.generateToken(user)
+	require.NoError(t, err)
+	ctx := context.WithValue(context.Background(), userKey, user.ID)
+
+	_, err = authSvc.Logout(ctx, &emptypb.Empty{})
+	require.NoError(t, err)
+	_, err = authSvc.ValidateToken(token)
+	require.Error(t, err)
+
+	interceptorCtx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+token))
+	_, err = AuthInterceptor(secret, testDB)(interceptorCtx, nil, &grpc.UnaryServerInfo{FullMethod: "/kartg.api.AuthService/GetCurrentUser"}, func(context.Context, any) (any, error) {
+		return "ok", nil
+	})
+	require.Equal(t, codes.Unauthenticated, status.Code(err))
+
+	var updated models.User
+	require.NoError(t, testDB.First(&updated, user.ID).Error)
+	directToken, err := authSvc.generateToken(updated)
+	require.NoError(t, err)
+	require.NoError(t, testDB.Model(&updated).UpdateColumn("password_version", updated.PasswordVersion+1).Error)
+	_, err = authSvc.ValidateToken(directToken)
+	require.Error(t, err)
+
+	directInterceptorCtx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+directToken))
+	_, err = AuthInterceptor(secret, testDB)(directInterceptorCtx, nil, &grpc.UnaryServerInfo{FullMethod: "/kartg.api.AuthService/GetCurrentUser"}, func(context.Context, any) (any, error) {
+		return "ok", nil
+	})
+	require.Equal(t, codes.Unauthenticated, status.Code(err))
+}
+
+func TestChangePasswordRevokesTokensAndRoleClaimMatchesDB(t *testing.T) {
+	testDB := setupTestDB(t)
+	authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
+	hashedOld, err := bcrypt.GenerateFromPassword([]byte("OldStrongPassword-123"), bcrypt.DefaultCost)
+	require.NoError(t, err)
+	user := models.User{Username: "password-change-user", Password: string(hashedOld), Role: "user", PasswordVersion: 0}
+	require.NoError(t, testDB.Create(&user).Error)
+
+	token, err := authSvc.generateToken(user)
+	require.NoError(t, err)
+	ctx := context.WithValue(context.Background(), userKey, user.ID)
+	response, err := authSvc.ChangePassword(ctx, &proto.ChangePasswordRequest{OldPassword: "OldStrongPassword-123", NewPassword: "NewStrongPassword-123"})
+	require.NoError(t, err)
+	require.True(t, response.Success)
+
+	var updated models.User
+	require.NoError(t, testDB.First(&updated, user.ID).Error)
+	require.Equal(t, 1, updated.PasswordVersion)
+	_, err = authSvc.ValidateToken(token)
+	require.Error(t, err)
+
+	t.Run("database role mismatch is rejected", func(t *testing.T) {
+		updated.Role = "admin"
+		require.NoError(t, testDB.Save(&updated).Error)
+		tokenWithOldRole, err := authSvc.generateToken(updated)
+		require.NoError(t, err)
+		claims, err := authSvc.ValidateToken(tokenWithOldRole)
+		require.NoError(t, err)
+		_ = claims
+
+		tokenWithUserRole := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+			"user_id": float64(updated.ID), "role": "user", "password_version": float64(updated.PasswordVersion), "exp": 4102444800,
+		})
+		tokenString, err := tokenWithUserRole.SignedString([]byte("test-secret-key-longer-than-32-characters"))
+		require.NoError(t, err)
+		_, err = authSvc.ValidateToken(tokenString)
+		require.Error(t, err)
+	})
+}
+
+func TestAuthInterceptorRoleProtection(t *testing.T) {
+	testDB := setupTestDB(t)
+	secret := []byte("test-secret-key-longer-than-32-characters")
+	admin := models.User{Username: "interceptor-admin", Password: "hashed", Role: "admin"}
+	regular := models.User{Username: "interceptor-user", Password: "hashed", Role: "user"}
+	require.NoError(t, testDB.Create(&admin).Error)
+	require.NoError(t, testDB.Create(&regular).Error)
+	authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: string(secret), TokenHours: 24})
+	interceptor := AuthInterceptor(secret, testDB)
+
+	handler := func(ctx context.Context, req any) (any, error) { return "ok", nil }
+	info := &grpc.UnaryServerInfo{FullMethod: "/kartg.api.AuthService/RegisterUser"}
+
+	t.Run("missing bearer is rejected", func(t *testing.T) {
+		_, err := interceptor(context.Background(), nil, info, handler)
+		require.Equal(t, codes.Unauthenticated, status.Code(err))
+	})
+
+	t.Run("regular user is denied", func(t *testing.T) {
+		token, err := authSvc.generateToken(regular)
+		require.NoError(t, err)
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+token))
+		_, err = interceptor(ctx, nil, info, handler)
+		require.Equal(t, codes.PermissionDenied, status.Code(err))
+	})
+
+	t.Run("admin is allowed", func(t *testing.T) {
+		token, err := authSvc.generateToken(admin)
+		require.NoError(t, err)
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+token))
+		response, err := interceptor(ctx, nil, info, handler)
+		require.NoError(t, err)
+		require.Equal(t, "ok", response)
+	})
 }
 
 // TestAuthService_GetCurrentUser тестирует получение текущего пользователя

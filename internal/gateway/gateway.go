@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -29,10 +31,11 @@ import (
 
 // Config содержит конфигурацию для gateway
 type Config struct {
-	GRPCAddress    string
-	HTTPAddress    string
-	WebRoot        string
-	ReadinessCheck func() error
+	GRPCAddress         string
+	HTTPAddress         string
+	WebRoot             string
+	TrustedIngressPeers []string
+	ReadinessCheck      func() error
 }
 
 // Gateway представляет HTTP gateway сервер
@@ -55,6 +58,7 @@ type ClientPool struct {
 	analyticsClient proto.AnalyticsServiceClient
 	operationClient proto.OperationServiceClient
 	cartridgeClient proto.CartridgeServiceClient
+	authClient      proto.AuthServiceClient
 }
 
 // NewClientPool создает пул gRPC клиентов
@@ -73,6 +77,7 @@ func NewClientPool(ctx context.Context, grpcAddress string) (*ClientPool, error)
 		analyticsClient: proto.NewAnalyticsServiceClient(conn),
 		operationClient: proto.NewOperationServiceClient(conn),
 		cartridgeClient: proto.NewCartridgeServiceClient(conn),
+		authClient:      proto.NewAuthServiceClient(conn),
 	}, nil
 }
 
@@ -107,7 +112,7 @@ func NewGateway(ctx context.Context, cfg Config) (*Gateway, error) {
 		return nil, err
 	}
 
-	baseHandler := i18n.LanguageMiddleware(withCORS(withAuthMetadata(g.mux)))
+	baseHandler := i18n.LanguageMiddleware(withCORS(withCSRFProtection(withLoginCookie(withAuthMetadata(g.mux, g.config.TrustedIngressPeers...), g.config.TrustedIngressPeers...), g.config.TrustedIngressPeers...)))
 	baseHandler = withHealthEndpoints(baseHandler, g.config.ReadinessCheck)
 	baseHandler = withStaticFiles(baseHandler, g.config.WebRoot)
 	g.handler = baseHandler
@@ -163,7 +168,7 @@ func (g *Gateway) registerHandlers(ctx context.Context) error {
 
 // Start запускает HTTP сервер
 func (g *Gateway) Start() error {
-	handler := i18n.LanguageMiddleware(withCORS(withAuthMetadata(g.mux)))
+	handler := g.handler
 
 	g.logger.Info("HTTP Gateway started",
 		"address", g.config.HTTPAddress,
@@ -396,14 +401,30 @@ func (g *Gateway) sendError(w http.ResponseWriter, message string, statusCode in
 	http.Error(w, message, statusCode)
 }
 
-// withCORS добавляет CORS заголовки
-func withCORS(handler http.Handler) http.Handler {
+// withCORS добавляет ограниченные CORS-заголовки.
+func withCORS(handler http.Handler, trustedIngressPeers ...string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		isTLS := r.TLS != nil
+		if ingressPeerTrusted(r.RemoteAddr, trustedIngressPeers) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			isTLS = true
+		}
+		if isTLS {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+
+		if origin := r.Header.Get("Origin"); origin != "" && sameOrigin(origin, r.Host, isTLS) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
-		if r.Method == "OPTIONS" {
+		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
@@ -412,21 +433,183 @@ func withCORS(handler http.Handler) http.Handler {
 	})
 }
 
-// withAuthMetadata добавляет HTTP заголовки авторизации в gRPC metadata
-func withAuthMetadata(handler http.Handler) http.Handler {
+// withAuthMetadata добавляет bearer или HttpOnly cookie в gRPC metadata.
+func withAuthMetadata(handler http.Handler, trustedIngressPeers ...string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Получаем токен из HTTP заголовка
 		authHeader := r.Header.Get("Authorization")
+		if authHeader == "" {
+			if cookie, err := r.Cookie("kartg_session"); err == nil {
+				authHeader = "Bearer " + cookie.Value
+			}
+		}
+		pairs := make([]string, 0, 8)
 		if authHeader != "" {
-			// Добавляем в контекст для передачи в gRPC
-			ctx := r.Context()
-			md := metadata.Pairs("authorization", authHeader)
-			ctx = metadata.NewOutgoingContext(ctx, md)
+			pairs = append(pairs, "authorization", authHeader)
+		}
+		if ingressPeerTrusted(r.RemoteAddr, trustedIngressPeers) {
+			if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
+				if clientIP := firstValidForwardedIP(forwarded); clientIP != "" {
+					pairs = append(pairs, "x-forwarded-for", clientIP, "x-trusted-ingress", "true")
+				}
+			} else if realIP := r.Header.Get("X-Real-IP"); realIP != "" {
+				if clientIP := validIP(realIP); clientIP != "" {
+					pairs = append(pairs, "x-real-ip", clientIP, "x-trusted-ingress", "true")
+				}
+			}
+		}
+		if len(pairs) > 0 {
+			ctx := metadata.NewOutgoingContext(r.Context(), metadata.Pairs(pairs...))
 			r = r.WithContext(ctx)
 		}
-
 		handler.ServeHTTP(w, r)
 	})
+}
+
+func ingressPeerTrusted(remoteAddr string, trustedPeers []string) bool {
+	if len(trustedPeers) == 0 {
+		return false
+	}
+	host := remoteAddr
+	if parsedHost, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		host = parsedHost
+	}
+	peerIP := net.ParseIP(strings.Trim(host, "[]"))
+	if peerIP == nil {
+		return false
+	}
+	for _, trusted := range trustedPeers {
+		trusted = strings.TrimSpace(trusted)
+		if trusted == "" {
+			continue
+		}
+		if _, network, err := net.ParseCIDR(trusted); err == nil {
+			if network.Contains(peerIP) {
+				return true
+			}
+			continue
+		}
+		if trustedIP := net.ParseIP(trusted); trustedIP != nil && trustedIP.Equal(peerIP) {
+			return true
+		}
+	}
+	return false
+}
+
+func firstValidForwardedIP(value string) string {
+	for _, candidate := range strings.Split(value, ",") {
+		if ip := validIP(candidate); ip != "" {
+			return ip
+		}
+	}
+	return ""
+}
+
+func validIP(value string) string {
+	value = strings.TrimSpace(value)
+	if ip := net.ParseIP(value); ip != nil {
+		return ip.String()
+	}
+	return ""
+}
+
+type loginResponseCapture struct {
+	header http.Header
+	body   bytes.Buffer
+	status int
+}
+
+func (w *loginResponseCapture) Header() http.Header { return w.header }
+func (w *loginResponseCapture) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+}
+func (w *loginResponseCapture) Write(data []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.body.Write(data)
+}
+
+func withLoginCookie(next http.Handler, trustedIngressPeers ...string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capture := &loginResponseCapture{header: make(http.Header)}
+		next.ServeHTTP(capture, r)
+		for key, values := range capture.header {
+			for _, value := range values {
+				w.Header().Add(key, value)
+			}
+		}
+		if r.URL.Path == "/api/v1/auth/logout" && (capture.status == http.StatusOK || capture.status == http.StatusNoContent) {
+			secure := r.TLS != nil
+			if ingressPeerTrusted(r.RemoteAddr, trustedIngressPeers) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+				secure = true
+			}
+			http.SetCookie(w, &http.Cookie{Name: "kartg_session", Value: "", Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: -1, Expires: time.Unix(1, 0)})
+		}
+		if r.URL.Path == "/api/v1/auth/login" && capture.status == http.StatusOK {
+			var response struct {
+				Token string `json:"token"`
+			}
+			if json.Unmarshal(capture.body.Bytes(), &response) == nil && response.Token != "" {
+				secure := r.TLS != nil
+				if ingressPeerTrusted(r.RemoteAddr, trustedIngressPeers) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+					secure = true
+				}
+				http.SetCookie(w, &http.Cookie{Name: "kartg_session", Value: response.Token, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode})
+			}
+		}
+		status := capture.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write(capture.body.Bytes())
+	})
+}
+
+func withCSRFProtection(next http.Handler, trustedIngressPeers ...string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+			origin := r.Header.Get("Origin")
+			isTLS := r.TLS != nil
+			if ingressPeerTrusted(r.RemoteAddr, trustedIngressPeers) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+				isTLS = true
+			}
+			if !sameOrigin(origin, r.Host, isTLS) {
+				http.Error(w, "cross-origin request rejected", http.StatusForbidden)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func sameOrigin(origin, requestHost string, isTLS bool) bool {
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if (u.Scheme == "https") != isTLS {
+		return false
+	}
+	originHost := normalizeOriginHost(u.Host, u.Scheme)
+	return strings.EqualFold(originHost, normalizeOriginHost(requestHost, u.Scheme))
+}
+
+func normalizeOriginHost(host, scheme string) string {
+	host = strings.TrimSpace(strings.ToLower(host))
+	if parsedHost, port, err := net.SplitHostPort(host); err == nil {
+		if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+			return parsedHost
+		}
+		return parsedHost + ":" + port
+	}
+	return strings.Trim(host, "[]")
 }
 
 func withHealthEndpoints(next http.Handler, readinessCheck func() error) http.Handler {
