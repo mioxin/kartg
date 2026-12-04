@@ -98,14 +98,10 @@ func (s *AuthServiceServer) Login(ctx context.Context, req *proto.LoginRequest) 
 		return nil, status.Errorf(codes.Internal, "ошибка при входе: %v", result.Error)
 	}
 
-	// Проверяем пароль (если пароль не пустой)
-	if req.Password != "" && user.Password != "" {
-		if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.Password)); err != nil {
-			slog.Warn("Неверный пароль", "username", req.Username)
-			return nil, status.Errorf(codes.Unauthenticated, "неверное имя пользователя или пароль")
-		}
+	if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.Password)) != nil {
+		slog.Warn("Неверный пароль", "username", req.Username)
+		return nil, status.Errorf(codes.Unauthenticated, "неверное имя пользователя или пароль")
 	}
-	// Если пароль пустой или у пользователя не установлен пароль - пропускаем проверку
 
 	// Генерируем JWT токен
 	token, err := s.generateToken(user)
@@ -167,6 +163,23 @@ func (s *AuthServiceServer) ValidateToken(tokenString string) (jwt.MapClaims, er
 
 // RegisterUser регистрирует нового пользователя (только для администраторов)
 func (s *AuthServiceServer) RegisterUser(ctx context.Context, req *proto.RegisterUserRequest) (*proto.UserInfo, error) {
+	userID, ok := ctx.Value(userKey).(uint)
+	if !ok {
+		return nil, status.Error(codes.Unauthenticated, "пользователь не аутентифицирован")
+	}
+
+	var actor models.User
+	if err := s.db.WithContext(ctx).First(&actor, userID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, status.Error(codes.Unauthenticated, "пользователь не аутентифицирован")
+		}
+		slog.ErrorContext(ctx, "Ошибка при поиске администратора", "error", err)
+		return nil, status.Error(codes.Internal, "ошибка при регистрации")
+	}
+	if actor.Role != "admin" {
+		return nil, status.Error(codes.PermissionDenied, "регистрация доступна только администраторам")
+	}
+
 	slog.Info("Регистрация пользователя", "username", req.Username)
 
 	// Проверяем, существует ли пользователь

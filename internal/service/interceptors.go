@@ -16,9 +16,8 @@ import (
 
 // publicMethods список методов, не требующих аутентификации
 var publicMethods = map[string]bool{
-	"/kartg.api.HealthService/Check":      true,
-	"/kartg.api.AuthService/Login":        true,
-	"/kartg.api.AuthService/RegisterUser": true,
+	"/kartg.api.HealthService/Check": true,
+	"/kartg.api.AuthService/Login":   true,
 }
 
 // LoggingInterceptor логирует каждый gRPC вызов

@@ -9,6 +9,8 @@ import (
 	"github.com/mioxin/kartg/api/proto"
 	"github.com/mioxin/kartg/internal/models"
 	"golang.org/x/crypto/bcrypt"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // // contextKey типизированный ключ для context
@@ -53,7 +55,8 @@ func TestAuthService_Login(t *testing.T) {
 		wantErr  bool
 	}{
 		{"Успешный вход", "testuser", "password123", false},
-		{"Вход с пустым паролем", "emptypass", "", false},
+		{"Вход без настроенного пароля запрещён", "emptypass", "", true},
+		{"Вход без предоставленного пароля запрещён", "testuser", "", true},
 		{"Неверный пароль", "testuser", "wrongpassword", true},
 		{"Пользователь не найден", "nonexistent", "password123", true},
 		{"Пустой username", "", "password123", true},
@@ -69,9 +72,8 @@ func TestAuthService_Login(t *testing.T) {
 			resp, err := authSvc.Login(ctx, req)
 
 			if tt.wantErr {
-				if err == nil {
-					t.Errorf("Ожидалась ошибка, но получено nil")
-				}
+				require.Equal(t, codes.Unauthenticated, status.Code(err))
+				require.Nil(t, resp)
 				return
 			}
 
@@ -111,6 +113,19 @@ func TestAuthService_RegisterUser(t *testing.T) {
 		TokenHours: 24,
 	})
 	ctx := context.Background()
+	admin := models.User{Username: "owner", Role: "admin"}
+	regular := models.User{Username: "regular", Role: "user"}
+	require.NoError(t, testDB.Create(&admin).Error)
+	require.NoError(t, testDB.Create(&regular).Error)
+	adminContext := context.WithValue(ctx, userKey, admin.ID)
+
+	t.Run("Только администратор может создавать пользователей", func(t *testing.T) {
+		request := &proto.RegisterUserRequest{Username: "new-account", Password: "test-password"}
+		_, err := authSvc.RegisterUser(ctx, request)
+		require.Equal(t, codes.Unauthenticated, status.Code(err))
+		_, err = authSvc.RegisterUser(context.WithValue(ctx, userKey, regular.ID), request)
+		require.Equal(t, codes.PermissionDenied, status.Code(err))
+	})
 
 	tests := []struct {
 		name     string
@@ -143,7 +158,7 @@ func TestAuthService_RegisterUser(t *testing.T) {
 				Role:     tt.role,
 			}
 
-			resp, err := authSvc.RegisterUser(ctx, req)
+			resp, err := authSvc.RegisterUser(adminContext, req)
 
 			if tt.wantErr {
 				if err == nil {
