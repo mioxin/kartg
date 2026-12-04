@@ -265,7 +265,7 @@ func TestE2E_DatabaseIntegrity(t *testing.T) {
 		}
 	})
 
-	if err := db.AutoMigrate(&models.Cartridge{}, &models.Transaction{}); err != nil {
+	if err := db.AutoMigrate(&models.Cartridge{}, &models.Transaction{}, &models.CartridgeModel{}); err != nil {
 		t.Fatalf("Ошибка миграции: %v", err)
 	}
 

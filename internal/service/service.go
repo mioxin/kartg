@@ -400,11 +400,16 @@ func (s *OperationServiceServer) SendToRefill(ctx context.Context, req *proto.Se
 		return nil, status.Errorf(codes.FailedPrecondition, "%s", err.Error())
 	}
 
-	// Транзакция БД
-	err = s.db.Transaction(func(tx *gorm.DB) error {
-		// Обновляем статус
-		if err := tx.Model(&cartridge).Update("status", models.CartridgeStatusRefilling).Error; err != nil {
-			return err
+	// Compare-and-set keeps simultaneous send requests from both succeeding.
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&models.Cartridge{}).
+			Where("id = ? AND status = ?", cartridge.ID, models.CartridgeStatusInUse).
+			Update("status", models.CartridgeStatusRefilling)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return status.Error(codes.FailedPrecondition, "картридж уже изменил состояние")
 		}
 
 		// Создаем транзакцию операции
@@ -419,6 +424,9 @@ func (s *OperationServiceServer) SendToRefill(ctx context.Context, req *proto.Se
 	})
 
 	if err != nil {
+		if grpcStatus, ok := status.FromError(err); ok && grpcStatus.Code() == codes.FailedPrecondition {
+			return nil, err
+		}
 		return nil, status.Errorf(codes.Internal, "ошибка при отправке: %v", err)
 	}
 
