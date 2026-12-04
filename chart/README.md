@@ -2,25 +2,15 @@
 
 KartG uses SQLite on a ReadWriteOnce volume. The chart runs one replica and replaces the Pod during upgrades.
 
-Create a namespace and an application Secret containing `JWT_SECRET` and `ADMIN_PASSWORD`. Keep the Secret and the deployment values in your environment configuration. A local `values.local.yaml` can look like this:
-
-```yaml
-image:
-  repository: registry.example.com/team/kartg
-  tag: "1.0.0"
-secret:
-  existingSecret: app-credentials
-persistence:
-  size: 2Gi
-```
+Create a namespace and an application Secret containing `JWT_SECRET` and `ADMIN_PASSWORD`. Copy `values.local.yaml` from the root of the source repository to `values.override.yaml` and set your environment's values there.
 
 Use `image.digest` to pin an image by digest. Set `imagePullSecrets` for a private registry. Set `persistence.existingClaim` to use a preprovisioned PVC in the release namespace. For a PVC created by the chart, omit `persistence.storageClassName` to use the cluster default, or specify the class explicitly. Use `storageClassName: ""` for a classless static volume.
 
 The default Service is ClusterIP. For external access, set `ingress.enabled` and `ingress.host`, then set the ingress class, annotations and TLS Secret if your ingress controller requires them. You can also manage external routing in the cluster configuration.
 
 ```bash
-helm lint ./charts/kartg -f values.local.yaml
-helm upgrade --install kartg ./charts/kartg --namespace <namespace> -f values.local.yaml
+helm lint ./charts/kartg -f values.override.yaml
+helm upgrade --install kartg ./charts/kartg --namespace <namespace> -f values.override.yaml
 ```
 
 ## Pull-based releases with Flux
