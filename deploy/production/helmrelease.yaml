@@ -1,0 +1,24 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kartg
+  namespace: kartg
+spec:
+  interval: 5m
+  releaseName: kartg
+  serviceAccountName: kartg-helm
+  chart:
+    spec:
+      chart: ./chart
+      sourceRef:
+        kind: GitRepository
+        name: kartg-production
+      reconcileStrategy: Revision
+      valuesFiles:
+        - values.yaml
+        - production.yaml
+        - release.yaml
+  upgrade:
+    remediation:
+      retries: 1
+      strategy: rollback
