@@ -564,7 +564,7 @@ func (s *AuthServiceServer) CreateManagedUser(ctx context.Context, req *proto.Cr
 		return nil, status.Error(codes.InvalidArgument, "имя не должно превышать 100 символов")
 	}
 	for _, r := range username {
-		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_') {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' {
 			return nil, status.Error(codes.InvalidArgument, "в имени пользователя разрешены только латинские буквы, цифры и знак подчеркивания")
 		}
 	}
