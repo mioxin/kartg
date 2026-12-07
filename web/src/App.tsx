@@ -17,8 +17,12 @@ interface ProtectedRouteProps {
 }
 
 const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
-  const { isAuthenticated, user } = useAuthStore()
+  const { isAuthenticated, sessionReady, user } = useAuthStore()
   const location = useLocation()
+
+  if (!sessionReady) {
+    return <div className="text-center py-12 text-gray-600" role="status">Проверка сессии...</div>
+  }
   
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />
@@ -39,10 +43,11 @@ const AppNav: React.FC = () => {
   const { isAuthenticated, user, logout } = useAuthStore()
 
   React.useEffect(() => {
+    const expectedRevision = useAuthStore.getState().sessionRevision
     authApi.getCurrentUser().then((user) => {
-      useAuthStore.setState({ isAuthenticated: true, token: null, user })
+      useAuthStore.getState().restoreSession(user, expectedRevision)
     }).catch(() => {
-      useAuthStore.getState().logout()
+      useAuthStore.getState().finishSessionCheck(expectedRevision)
     })
   }, [])
 
@@ -178,30 +183,30 @@ function HomePage() {
     <div className="px-4 py-6 sm:px-0">
       <h1 className="text-3xl font-bold text-gray-900 mb-6">Добро пожаловать в kartg</h1>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <a href="/cartridges" className="block bg-white overflow-hidden shadow rounded-lg hover:shadow-md transition-shadow">
+        <Link to="/cartridges" className="block bg-white overflow-hidden shadow rounded-lg hover:shadow-md transition-shadow">
           <div className="px-4 py-5 sm:p-6">
             <h3 className="text-lg font-medium text-gray-900">📦 Картриджи</h3>
             <p className="mt-2 text-sm text-gray-500">
               Управление реестром картриджей: регистрация, поиск, просмотр статуса
             </p>
           </div>
-        </a>
-        <a href="/operations" className="block bg-white overflow-hidden shadow rounded-lg hover:shadow-md transition-shadow">
+        </Link>
+        <Link to="/operations" className="block bg-white overflow-hidden shadow rounded-lg hover:shadow-md transition-shadow">
           <div className="px-4 py-5 sm:p-6">
             <h3 className="text-lg font-medium text-gray-900">🔄 Операции</h3>
             <p className="mt-2 text-sm text-gray-500">
               Отправка на заправку, прием с заправки, утилизация
             </p>
           </div>
-        </a>
-        <a href="/analytics" className="block bg-white overflow-hidden shadow rounded-lg hover:shadow-md transition-shadow">
+        </Link>
+        <Link to="/analytics" className="block bg-white overflow-hidden shadow rounded-lg hover:shadow-md transition-shadow">
           <div className="px-4 py-5 sm:p-6">
             <h3 className="text-lg font-medium text-gray-900">📊 Аналитика</h3>
             <p className="mt-2 text-sm text-gray-500">
               Статистика заправок, отчеты, экспорт данных
             </p>
           </div>
-        </a>
+        </Link>
       </div>
     </div>
   )
