@@ -247,7 +247,7 @@ message UserInfo {
   int32 id = 1;
   string username = 2;
   string full_name = 3;
-  string role = 4; // admin, user
+  string role = 4;
   bool disabled = 5;
   bool password_change_required = 6;
 }
@@ -277,6 +277,7 @@ message ListUsersResponse {
 message CreateManagedUserRequest {
   string username = 1;
   string full_name = 2;
+  string role = 3;
 }
 
 message CreateManagedUserResponse {

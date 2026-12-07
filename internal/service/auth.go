@@ -563,6 +563,13 @@ func (s *AuthServiceServer) CreateManagedUser(ctx context.Context, req *proto.Cr
 	if utf8.RuneCountInString(strings.TrimSpace(req.FullName)) > 100 {
 		return nil, status.Error(codes.InvalidArgument, "имя не должно превышать 100 символов")
 	}
+	role := req.Role
+	if role == "" {
+		role = models.RoleUser
+	}
+	if role != models.RoleUser && role != models.RoleAnalyst {
+		return nil, status.Error(codes.InvalidArgument, "доступные роли: пользователь и аналитик")
+	}
 	for _, r := range username {
 		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' {
 			return nil, status.Error(codes.InvalidArgument, "в имени пользователя разрешены только латинские буквы, цифры и знак подчеркивания")
@@ -588,7 +595,7 @@ func (s *AuthServiceServer) CreateManagedUser(ctx context.Context, req *proto.Cr
 	user := models.User{
 		Username:               username,
 		FullName:               strings.TrimSpace(req.FullName),
-		Role:                   "user",
+		Role:                   role,
 		Password:               string(hashedPassword),
 		PasswordChangeRequired: true,
 	}

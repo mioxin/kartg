@@ -5,6 +5,7 @@ import { modelApi, ModelItem } from '../api/api'
 interface RegisterFormProps {
   onSubmit: (id: string, model: string) => Promise<void>
   onCancel: () => void
+  disabled: boolean
 }
 
 interface FormData {
@@ -12,7 +13,7 @@ interface FormData {
   model: string
 }
 
-export const RegisterForm: React.FC<RegisterFormProps> = ({ onSubmit, onCancel }) => {
+export const RegisterForm: React.FC<RegisterFormProps> = ({ onSubmit, onCancel, disabled }) => {
   const { register, handleSubmit, formState: { errors, isSubmitting }, setValue, watch } = useForm<FormData>({
     defaultValues: {
       id: '',
@@ -85,6 +86,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSubmit, onCancel }
   )
 
   const handleFormSubmit = async (data: FormData) => {
+    if (disabled) return
     // Нормализация: trim + uppercase для ID
     const normalizedId = data.id.trim().toUpperCase()
     const normalizedModel = data.model.trim()
@@ -190,7 +192,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSubmit, onCancel }
           </button>
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={disabled || isSubmitting}
             className="px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md hover:bg-blue-700 disabled:opacity-50"
           >
             {isSubmitting ? 'Регистрация...' : 'Зарегистрировать'}

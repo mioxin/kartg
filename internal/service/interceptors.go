@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/mioxin/kartg/api/proto"
 	"github.com/mioxin/kartg/internal/models"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -30,6 +31,21 @@ var adminMethods = map[string]bool{
 	"/kartg.api.AuthService/SetUserDisabled":   true,
 	"/kartg.api.AuthService/DeleteManagedUser": true,
 	"/kartg.api.ModelService/UpsertModel":      true,
+}
+
+var analystAllowedMethods = map[string]bool{
+	proto.CartridgeService_GetCartridge_FullMethodName:           true,
+	proto.CartridgeService_ListCartridges_FullMethodName:         true,
+	proto.OperationService_GetCartridgeHistory_FullMethodName:    true,
+	proto.OperationService_ExportCartridgeHistory_FullMethodName: true,
+	proto.OperationService_GenerateAct_FullMethodName:            true,
+	proto.AnalyticsService_GetRefillsStats_FullMethodName:        true,
+	proto.AnalyticsService_GetGlobalStats_FullMethodName:         true,
+	proto.AnalyticsService_ExportRefillsStats_FullMethodName:     true,
+	proto.AuthService_GetCurrentUser_FullMethodName:              true,
+	proto.AuthService_Logout_FullMethodName:                      true,
+	proto.AuthService_ChangePassword_FullMethodName:              true,
+	proto.ModelService_ListModels_FullMethodName:                 true,
 }
 
 // LoggingInterceptor логирует каждый gRPC вызов
@@ -112,6 +128,9 @@ func AuthInterceptor(jwtSecret []byte, db *gorm.DB) grpc.UnaryServerInterceptor 
 
 		if adminMethods[info.FullMethod] && role != "admin" {
 			return nil, status.Error(codes.PermissionDenied, "требуется роль administrator")
+		}
+		if role == models.RoleAnalyst && !analystAllowedMethods[info.FullMethod] {
+			return nil, status.Error(codes.PermissionDenied, "метод недоступен роли аналитика")
 		}
 
 		return handler(ctx, req)

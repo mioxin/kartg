@@ -108,7 +108,7 @@ const AppNav: React.FC = () => {
                   )}
                 </div>}
                 <span className="text-sm text-gray-600">
-                  👤 {user.fullName || user.username} ({user.role})
+                  👤 {user.fullName || user.username} ({user.role === 'admin' ? 'Администратор' : user.role === 'analyst' ? 'Аналитик' : 'Пользователь'})
                 </span>
                 <button
                   onClick={handleLogout}

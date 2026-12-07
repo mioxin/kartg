@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react'
 import { useCartridgeStore } from '../store/cartridgeStore'
 import { modelApi, ModelItem, operationApi, cartridgeApi } from '../api/api'
 import BulkRegisterModal, { CartridgeToRegister } from '../components/BulkRegisterModal.tsx'
+import { useAuthStore } from '../store/authStore'
 
 type OperationType = 'send' | 'receive' | 'retire'
 
@@ -12,6 +13,7 @@ interface CartridgeItem {
 }
 
 export const OperationsPage: React.FC = () => {
+  const canOperate = useAuthStore(state => state.user?.role !== 'analyst')
   const { sendToRefill, receiveFromRefill, retireCartridge, addToast, getCartridge } = useCartridgeStore()
 
   const [operationType, setOperationType] = useState<OperationType>('send')
@@ -121,6 +123,7 @@ export const OperationsPage: React.FC = () => {
 
   // Регистрация множества картриджей
   const handleBulkRegister = async (cartridges: CartridgeToRegister[]) => {
+    if (!canOperate) return
     setBulkRegisterLoading(true)
     try {
       const newCartridges: CartridgeItem[] = []
@@ -218,6 +221,7 @@ export const OperationsPage: React.FC = () => {
 
   // Добавление картриджей (одиночных или групповых)
   const handleAddCartridge = async () => {
+    if (!canOperate) return
     const input = inputId.trim()
     
     if (!input) {
@@ -281,6 +285,7 @@ export const OperationsPage: React.FC = () => {
 
   // Регистрация нового картриджа
   const handleRegisterCartridge = async () => {
+    if (!canOperate) return
     if (!inputModel.trim()) {
       addToast('Введите модель картриджа', 'error')
       return
@@ -319,7 +324,7 @@ export const OperationsPage: React.FC = () => {
 
   // Обработка Enter в поле ввода ID
   const handleKeyPress = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
+    if (canOperate && e.key === 'Enter') {
       handleAddCartridge()
     }
   }
@@ -333,16 +338,19 @@ export const OperationsPage: React.FC = () => {
 
   // Удаление картриджа из списка
   const handleRemoveCartridge = (id: string) => {
+    if (!canOperate) return
     setCurrentList(currentList.filter(c => c.id !== id))
   }
 
   // Очистка текущего списка
   const handleClearList = () => {
+    if (!canOperate) return
     setCurrentList([])
   }
 
   // Выполнение операции для всех картриджей в списке
   const handleExecuteOperation = async () => {
+    if (!canOperate) return
     if (currentList.length === 0) {
       addToast('Добавьте хотя бы один картридж', 'error')
       return
@@ -537,13 +545,13 @@ export const OperationsPage: React.FC = () => {
                   placeholder="Например: CART-001 или CART-001, CART-002; CART-003"
                   className={`flex-1 px-4 py-3 border border-gray-300 rounded-md focus:outline-none focus:ring-2 ${currentColors.ring} uppercase`}
                   autoComplete="off"
-                  disabled={loading || showModelInput}
+                  disabled={!canOperate || loading || showModelInput}
                 />
                 <button
                   type="button"
                   onClick={handleAddCartridge}
-                  disabled={loading || !inputId.trim() || showModelInput}
-                  className={`px-6 py-3 ${currentColors.bg} text-white rounded-md ${currentColors.hover} font-medium disabled:opacity-50 transition-colors`}
+                  disabled={!canOperate || loading || !inputId.trim() || showModelInput}
+                  className={`px-6 py-3 ${currentColors.bg} text-white rounded-md ${currentColors.hover} font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors`}
                 >
                   Добавить
                 </button>
@@ -615,13 +623,15 @@ export const OperationsPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleRegisterCartridge}
-                    className={`flex-1 px-4 py-2 ${currentColors.bg} text-white rounded-md ${currentColors.hover} text-sm font-medium transition-colors`}
+                    disabled={!canOperate}
+                    className={`flex-1 px-4 py-2 ${currentColors.bg} text-white rounded-md ${currentColors.hover} text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50`}
                   >
                     Зарегистрировать
                   </button>
                   <button
                     type="button"
                     onClick={handleCancelRegister}
+                    disabled={!canOperate}
                     className="px-4 py-2 bg-gray-200 text-gray-700 rounded-md hover:bg-gray-300 text-sm font-medium transition-colors"
                   >
                     Отмена
@@ -640,8 +650,8 @@ export const OperationsPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleClearList}
-                    className="text-xs text-red-600 hover:text-red-800 font-medium flex items-center"
-                    disabled={loading}
+                    className="text-xs text-red-600 hover:text-red-800 font-medium flex items-center disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={!canOperate || loading}
                   >
                     <span className="mr-1">🗑️</span>
                     Очистить список
@@ -681,8 +691,8 @@ export const OperationsPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleRemoveCartridge(cartridge.id)}
-                            className="text-gray-400 hover:text-red-600 disabled:opacity-50"
-                            disabled={loading || processingId === cartridge.id}
+                            className="text-gray-400 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50"
+                            disabled={!canOperate || loading || processingId === cartridge.id}
                           >
                             ✕
                           </button>
@@ -698,7 +708,7 @@ export const OperationsPage: React.FC = () => {
             <button
               type="button"
               onClick={handleExecuteOperation}
-              disabled={loading || currentList.length === 0}
+              disabled={!canOperate || loading || currentList.length === 0}
               className={`w-full py-3 px-4 ${currentColors.bg} text-white rounded-md ${currentColors.hover} font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center`}
             >
               {loading ? (

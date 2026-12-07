@@ -192,6 +192,8 @@ export interface UserInfo {
   passwordChangeRequired?: boolean
 }
 
+export type ManagedUserRole = 'user' | 'analyst'
+
 export interface LoginRequest {
   username: string
   password: string
@@ -232,8 +234,8 @@ export const authApi = {
     return response.data.users || []
   },
 
-  createManagedUser: async (username: string, fullName: string) => {
-    const response = await api.post('/admin/users', { username, full_name: fullName })
+  createManagedUser: async (username: string, fullName: string, role: ManagedUserRole = 'user') => {
+    const response = await api.post('/admin/users', { username, full_name: fullName, role })
     return response.data as { user: UserInfo; temporaryPassword: string }
   },
 
