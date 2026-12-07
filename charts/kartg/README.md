@@ -2,7 +2,9 @@
 
 KartG uses SQLite on a ReadWriteOnce volume. The chart runs one replica and replaces the Pod during upgrades.
 
-Create a namespace and an application Secret containing `JWT_SECRET` and `ADMIN_PASSWORD`. Copy `values.local.yaml` from the root of the source repository to `values.override.yaml` and set your environment's values there.
+Create a namespace and an application Secret containing `JWT_SECRET` and `ADMIN_PASSWORD`. Copy `values.local.yaml` from the root of the source repository to `values.override.yaml` and set your environment's values there. The sample points to an existing Secret; the chart only references it and will not replace it during an upgrade.
+
+Keep environment-specific values in the local Helm values or Flux `HelmRelease`, not in the chart defaults or generated image release file. Carry `config.*`, `env`, `secret.existingSecret` and `persistence.existingClaim` forward unchanged when updating a release. This keeps application settings, credentials and the SQLite volume stable when a new chart and image are published. `ADMIN_PASSWORD` bootstraps the admin account; later password changes are stored in SQLite and managed through the application.
 
 Use `image.digest` to pin an image by digest. Set `imagePullSecrets` for a private registry. Set `persistence.existingClaim` to use a preprovisioned PVC in the release namespace. For a PVC created by the chart, omit `persistence.storageClassName` to use the cluster default, or specify the class explicitly. Use `storageClassName: ""` for a classless static volume.
 
