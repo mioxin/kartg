@@ -248,6 +248,8 @@ message UserInfo {
   string username = 2;
   string full_name = 3;
   string role = 4; // admin, user
+  bool disabled = 5;
+  bool password_change_required = 6;
 }
 
 // Запрос на вход
@@ -266,6 +268,34 @@ message RegisterUserRequest {
 
 // Запрос на получение текущего пользователя
 message GetCurrentUserRequest {}
+
+message ListUsersRequest {}
+message ListUsersResponse {
+  repeated UserInfo users = 1;
+}
+
+message CreateManagedUserRequest {
+  string username = 1;
+  string full_name = 2;
+}
+
+message CreateManagedUserResponse {
+  UserInfo user = 1;
+  string temporary_password = 2;
+}
+
+message SetUserDisabledRequest {
+  int32 id = 1;
+  bool disabled = 2;
+}
+
+message DeleteManagedUserRequest {
+  int32 id = 1;
+}
+
+message DeleteManagedUserResponse {
+  bool success = 1;
+}
 
 // Ответ на вход
 message LoginResponse {
@@ -309,6 +339,26 @@ service AuthService {
       body: "*"
     };
   }
+
+  // Управление пользователями (только для администраторов)
+  rpc ListUsers(ListUsersRequest) returns (ListUsersResponse) {
+    option (google.api.http) = {get: "/api/v1/admin/users"};
+  }
+  rpc CreateManagedUser(CreateManagedUserRequest) returns (CreateManagedUserResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/admin/users"
+      body: "*"
+    };
+  }
+  rpc SetUserDisabled(SetUserDisabledRequest) returns (UserInfo) {
+    option (google.api.http) = {
+      patch: "/api/v1/admin/users/{id}/status"
+      body: "*"
+    };
+  }
+  rpc DeleteManagedUser(DeleteManagedUserRequest) returns (DeleteManagedUserResponse) {
+    option (google.api.http) = {delete: "/api/v1/admin/users/{id}"};
+  }
 }
 
 // Запрос на смену пароля
@@ -321,6 +371,9 @@ message ChangePasswordRequest {
 message ChangePasswordResponse {
   bool success = 1;
   string message = 2;
+  string token = 3;
+  int32 expires_in = 4;
+  UserInfo user = 5;
 }
 
 // ==================== ModelService ====================

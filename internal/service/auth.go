@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"log/slog"
 	"math"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
@@ -229,6 +232,10 @@ func (s *AuthServiceServer) Login(ctx context.Context, req *proto.LoginRequest) 
 		slog.Warn("Неверный пароль", "username", req.Username)
 		return nil, status.Errorf(codes.Unauthenticated, "неверное имя пользователя или пароль")
 	}
+	if user.Disabled {
+		s.recordLoginFailure(loginAttemptKey(ctx, req.Username))
+		return nil, status.Error(codes.Unauthenticated, "неверное имя пользователя или пароль")
+	}
 
 	s.resetLoginAttempts(loginAttemptKey(ctx, req.Username))
 
@@ -245,10 +252,12 @@ func (s *AuthServiceServer) Login(ctx context.Context, req *proto.LoginRequest) 
 		Token:     token,
 		ExpiresIn: int32(s.tokenHours * 3600),
 		User: &proto.UserInfo{
-			Id:       int32(user.ID),
-			Username: user.Username,
-			FullName: user.FullName,
-			Role:     user.Role,
+			Id:                     int32(user.ID),
+			Username:               user.Username,
+			FullName:               user.FullName,
+			Role:                   user.Role,
+			Disabled:               user.Disabled,
+			PasswordChangeRequired: user.PasswordChangeRequired,
 		},
 	}, nil
 }
@@ -369,10 +378,11 @@ func (s *AuthServiceServer) RegisterUser(ctx context.Context, req *proto.Registe
 
 	// Создаем пользователя
 	user := models.User{
-		Username: req.Username,
-		Password: string(hashedPassword),
-		FullName: req.FullName,
-		Role:     "user", // По умолчанию роль user
+		Username:               req.Username,
+		Password:               string(hashedPassword),
+		FullName:               req.FullName,
+		Role:                   "user", // По умолчанию роль user
+		PasswordChangeRequired: true,
 	}
 
 	if err := s.db.Create(&user).Error; err != nil {
@@ -383,10 +393,12 @@ func (s *AuthServiceServer) RegisterUser(ctx context.Context, req *proto.Registe
 	slog.Info("Пользователь зарегистрирован", "user_id", user.ID, "username", user.Username)
 
 	return &proto.UserInfo{
-		Id:       int32(user.ID),
-		Username: user.Username,
-		FullName: user.FullName,
-		Role:     user.Role,
+		Id:                     int32(user.ID),
+		Username:               user.Username,
+		FullName:               user.FullName,
+		Role:                   user.Role,
+		Disabled:               user.Disabled,
+		PasswordChangeRequired: user.PasswordChangeRequired,
 	}, nil
 }
 
@@ -408,10 +420,12 @@ func (s *AuthServiceServer) GetCurrentUser(ctx context.Context, req *proto.GetCu
 	}
 
 	return &proto.UserInfo{
-		Id:       int32(user.ID),
-		Username: user.Username,
-		FullName: user.FullName,
-		Role:     user.Role,
+		Id:                     int32(user.ID),
+		Username:               user.Username,
+		FullName:               user.FullName,
+		Role:                   user.Role,
+		Disabled:               user.Disabled,
+		PasswordChangeRequired: user.PasswordChangeRequired,
 	}, nil
 }
 
@@ -433,15 +447,18 @@ func (s *AuthServiceServer) ChangePassword(ctx context.Context, req *proto.Chang
 		}
 		return nil, status.Errorf(codes.Internal, "ошибка при получении пользователя: %v", result.Error)
 	}
+	if user.Disabled {
+		return nil, status.Error(codes.Unauthenticated, "учетная запись заблокирована")
+	}
 
 	// Проверяем старый пароль (если он установлен)
 	if user.Password != "" {
 		if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.OldPassword)); err != nil {
 			slog.Warn("Неверный старый пароль", "user_id", userID)
-			return &proto.ChangePasswordResponse{
-				Success: false,
-				Message: "Неверный старый пароль",
-			}, nil
+			return nil, status.Error(codes.InvalidArgument, "неверный текущий пароль")
+		}
+		if bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.NewPassword)) == nil {
+			return nil, status.Error(codes.InvalidArgument, "новый пароль должен отличаться от текущего")
 		}
 	}
 
@@ -456,16 +473,190 @@ func (s *AuthServiceServer) ChangePassword(ctx context.Context, req *proto.Chang
 		return nil, status.Errorf(codes.Internal, "ошибка при смене пароля")
 	}
 
-	// Обновляем пароль
-	if err := s.db.Model(&user).Updates(map[string]interface{}{"password": string(hashedPassword), "password_version": user.PasswordVersion + 1}).Error; err != nil {
-		slog.Error("Ошибка при обновлении пароля", "error", err)
-		return nil, status.Errorf(codes.Internal, "ошибка при смене пароля: %v", err)
+	result = s.db.WithContext(ctx).Model(&models.User{}).
+		Where("id = ? AND password = ? AND password_version = ? AND disabled = ?", user.ID, user.Password, user.PasswordVersion, false).
+		Updates(map[string]interface{}{
+			"password":                 string(hashedPassword),
+			"password_change_required": false,
+			"password_version":         gorm.Expr("password_version + 1"),
+		})
+	if result.Error != nil {
+		slog.Error("Ошибка при обновлении пароля", "error", result.Error)
+		return nil, status.Errorf(codes.Internal, "ошибка при смене пароля: %v", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return nil, status.Error(codes.Aborted, "учетная запись изменилась; войдите снова и повторите попытку")
+	}
+	user.Password = string(hashedPassword)
+	user.PasswordChangeRequired = false
+	user.PasswordVersion++
+	newToken, err := s.generateToken(user)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "не удалось обновить сессию после смены пароля")
 	}
 
 	slog.Info("Пароль успешно изменен", "user_id", userID, "username", user.Username)
 
 	return &proto.ChangePasswordResponse{
-		Success: true,
-		Message: "Пароль успешно изменен",
+		Success:   true,
+		Message:   "Пароль успешно изменен",
+		Token:     newToken,
+		ExpiresIn: int32(s.tokenHours * 3600),
+		User:      userInfo(user),
 	}, nil
+}
+
+func (s *AuthServiceServer) adminActor(ctx context.Context) (models.User, error) {
+	userID, ok := ctx.Value(userKey).(uint)
+	if !ok {
+		return models.User{}, status.Error(codes.Unauthenticated, "пользователь не аутентифицирован")
+	}
+	var actor models.User
+	if err := s.db.WithContext(ctx).First(&actor, userID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return models.User{}, status.Error(codes.Unauthenticated, "пользователь не аутентифицирован")
+		}
+		return models.User{}, status.Error(codes.Internal, "не удалось проверить права администратора")
+	}
+	if actor.Disabled || actor.Role != "admin" {
+		return models.User{}, status.Error(codes.PermissionDenied, "операция доступна только администратору")
+	}
+	return actor, nil
+}
+
+func userInfo(user models.User) *proto.UserInfo {
+	return &proto.UserInfo{
+		Id:                     int32(user.ID),
+		Username:               user.Username,
+		FullName:               user.FullName,
+		Role:                   user.Role,
+		Disabled:               user.Disabled,
+		PasswordChangeRequired: user.PasswordChangeRequired,
+	}
+}
+
+// ListUsers returns every non-deleted account to administrators.
+func (s *AuthServiceServer) ListUsers(ctx context.Context, _ *proto.ListUsersRequest) (*proto.ListUsersResponse, error) {
+	if _, err := s.adminActor(ctx); err != nil {
+		return nil, err
+	}
+	var users []models.User
+	if err := s.db.WithContext(ctx).Order("id ASC").Find(&users).Error; err != nil {
+		return nil, status.Error(codes.Internal, "не удалось получить список пользователей")
+	}
+	response := &proto.ListUsersResponse{Users: make([]*proto.UserInfo, 0, len(users))}
+	for _, user := range users {
+		response.Users = append(response.Users, userInfo(user))
+	}
+	return response, nil
+}
+
+// CreateManagedUser creates a regular user with a one-time password.
+func (s *AuthServiceServer) CreateManagedUser(ctx context.Context, req *proto.CreateManagedUserRequest) (*proto.CreateManagedUserResponse, error) {
+	if _, err := s.adminActor(ctx); err != nil {
+		return nil, err
+	}
+	username := strings.TrimSpace(req.Username)
+	if len(username) < 3 || len(username) > 50 {
+		return nil, status.Error(codes.InvalidArgument, "имя пользователя должно содержать от 3 до 50 символов")
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(req.FullName)) > 100 {
+		return nil, status.Error(codes.InvalidArgument, "имя не должно превышать 100 символов")
+	}
+	for _, r := range username {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' {
+			return nil, status.Error(codes.InvalidArgument, "в имени пользователя разрешены только латинские буквы, цифры и знак подчеркивания")
+		}
+	}
+
+	var existing models.User
+	if err := s.db.WithContext(ctx).Where("username = ?", username).First(&existing).Error; err == nil {
+		return nil, status.Error(codes.AlreadyExists, "пользователь с таким именем уже существует")
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, status.Error(codes.Internal, "не удалось проверить имя пользователя")
+	}
+
+	randomPassword := make([]byte, 24)
+	if _, err := rand.Read(randomPassword); err != nil {
+		return nil, status.Error(codes.Internal, "не удалось сгенерировать временный пароль")
+	}
+	temporaryPassword := base64.RawURLEncoding.EncodeToString(randomPassword)
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(temporaryPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "не удалось подготовить временный пароль")
+	}
+	user := models.User{
+		Username:               username,
+		FullName:               strings.TrimSpace(req.FullName),
+		Role:                   "user",
+		Password:               string(hashedPassword),
+		PasswordChangeRequired: true,
+	}
+	if err := s.db.WithContext(ctx).Create(&user).Error; err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return nil, status.Error(codes.AlreadyExists, "пользователь с таким именем уже существует")
+		}
+		return nil, status.Error(codes.Internal, "не удалось создать пользователя")
+	}
+	slog.InfoContext(ctx, "Создан пользователь с временным паролем", "user_id", user.ID, "username", user.Username)
+	return &proto.CreateManagedUserResponse{User: userInfo(user), TemporaryPassword: temporaryPassword}, nil
+}
+
+func (s *AuthServiceServer) SetUserDisabled(ctx context.Context, req *proto.SetUserDisabledRequest) (*proto.UserInfo, error) {
+	actor, err := s.adminActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.Id <= 0 || uint(req.Id) == actor.ID {
+		return nil, status.Error(codes.InvalidArgument, "нельзя заблокировать собственную учетную запись")
+	}
+	var user models.User
+	if err := s.db.WithContext(ctx).First(&user, req.Id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, status.Error(codes.NotFound, "пользователь не найден")
+		}
+		return nil, status.Error(codes.Internal, "не удалось получить пользователя")
+	}
+	if user.Role == "admin" {
+		return nil, status.Error(codes.FailedPrecondition, "администраторские учетные записи нельзя блокировать через управление пользователями")
+	}
+	if user.Disabled == req.Disabled {
+		return userInfo(user), nil
+	}
+	result := s.db.WithContext(ctx).Model(&models.User{}).
+		Where("id = ? AND role <> ? AND disabled = ? AND password_version = ?", user.ID, "admin", user.Disabled, user.PasswordVersion).
+		Updates(map[string]any{"disabled": req.Disabled, "password_version": gorm.Expr("password_version + 1")})
+	if result.Error != nil {
+		return nil, status.Error(codes.Internal, "не удалось изменить статус пользователя")
+	}
+	if result.RowsAffected != 1 {
+		return nil, status.Error(codes.Aborted, "учетная запись изменилась; обновите список пользователей")
+	}
+	user.Disabled = req.Disabled
+	user.PasswordVersion++
+	return userInfo(user), nil
+}
+
+func (s *AuthServiceServer) DeleteManagedUser(ctx context.Context, req *proto.DeleteManagedUserRequest) (*proto.DeleteManagedUserResponse, error) {
+	actor, err := s.adminActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.Id <= 0 || uint(req.Id) == actor.ID {
+		return nil, status.Error(codes.InvalidArgument, "нельзя удалить собственную учетную запись")
+	}
+	var user models.User
+	if err := s.db.WithContext(ctx).First(&user, req.Id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, status.Error(codes.NotFound, "пользователь не найден")
+		}
+		return nil, status.Error(codes.Internal, "не удалось получить пользователя")
+	}
+	if user.Role == "admin" {
+		return nil, status.Error(codes.FailedPrecondition, "администраторские учетные записи нельзя удалять через управление пользователями")
+	}
+	if err := s.db.WithContext(ctx).Delete(&user).Error; err != nil {
+		return nil, status.Error(codes.Internal, "не удалось удалить пользователя")
+	}
+	return &proto.DeleteManagedUserResponse{Success: true}, nil
 }

@@ -1,11 +1,12 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { authApi } from '../api/api'
+import { authApi, getApiErrorMessage } from '../api/api'
 import { useAuthStore } from '../store/authStore'
 
 interface ChangePasswordModalProps {
   isOpen: boolean
   onClose: () => void
+  forceChange?: boolean
 }
 
 interface FormData {
@@ -14,12 +15,12 @@ interface FormData {
   confirmPassword: string
 }
 
-export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen, onClose }) => {
-  const { user } = useAuthStore()
+export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen, onClose, forceChange = false }) => {
+  const { user, login } = useAuthStore()
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
-  const { register, handleSubmit, formState: { errors }, watch } = useForm<FormData>({
+  const { register, handleSubmit, formState: { errors }, watch, reset } = useForm<FormData>({
     defaultValues: {
       oldPassword: '',
       newPassword: '',
@@ -29,6 +30,13 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
 
   const newPassword = watch('newPassword')
 
+  useEffect(() => {
+    if (!isOpen) {
+      reset()
+      setMessage(null)
+    }
+  }, [isOpen, reset])
+
   if (!isOpen) return null
 
   const handleFormSubmit = async (data: FormData) => {
@@ -36,25 +44,25 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
     setMessage(null)
 
     try {
-      await authApi.changePassword(data.oldPassword, data.newPassword)
+      const result = await authApi.changePassword(data.oldPassword, data.newPassword)
+      if (result.token && result.user) login(result.token, result.user)
+      else throw new Error('Сервер не вернул обновленную сессию')
       setMessage({ type: 'success', text: 'Пароль успешно изменен' })
       setTimeout(() => {
         onClose()
       }, 1500)
-    } catch (err: any) {
-      setMessage({ type: 'error', text: err.response?.data?.message || 'Ошибка при смене пароля' })
+    } catch (err: unknown) {
+      setMessage({ type: 'error', text: getApiErrorMessage(err, 'Ошибка при смене пароля') })
     } finally {
       setLoading(false)
     }
   }
 
-  const hasPassword = user?.username === 'admin'
-
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
       <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4">
         <div className="px-6 py-4 border-b border-gray-200">
-          <h3 className="text-lg font-medium text-gray-900">Смена пароля</h3>
+          <h3 className="text-lg font-medium text-gray-900">{forceChange ? 'Установите новый пароль' : 'Смена пароля'}</h3>
           <p className="text-sm text-gray-500 mt-1">
             Пользователь: <span className="font-medium">{user?.username}</span>
           </p>
@@ -72,8 +80,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
               </div>
             )}
 
-            {hasPassword && (
-              <div>
+            <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Текущий пароль
                 </label>
@@ -88,8 +95,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
                 {errors.oldPassword && (
                   <p className="mt-1 text-sm text-red-600">{errors.oldPassword.message}</p>
                 )}
-              </div>
-            )}
+            </div>
 
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -100,9 +106,14 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
                 {...register('newPassword', {
                   required: 'Введите новый пароль',
                   minLength: {
-                    value: 6,
-                    message: 'Минимальная длина пароля - 6 символов',
+                    value: 12,
+                    message: 'Минимальная длина пароля - 12 символов',
                   },
+                  maxLength: {
+                    value: 72,
+                    message: 'Максимальная длина пароля - 72 символа',
+                  },
+                  validate: value => new TextEncoder().encode(value).length <= 72 || 'Максимальная длина пароля - 72 байта',
                 })}
                 className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 autoComplete="new-password"
@@ -130,23 +141,21 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
               )}
             </div>
 
-            {!hasPassword && (
+            {forceChange && (
               <div className="bg-yellow-50 border border-yellow-200 rounded-md p-3">
                 <p className="text-sm text-yellow-800">
-                  ℹ️ У вас не установлен пароль. Просто задайте новый пароль.
+                  Временный пароль действует только до первой смены. Укажите его как текущий пароль.
                 </p>
               </div>
             )}
           </div>
 
           <div className="px-6 py-4 bg-gray-50 rounded-b-lg flex justify-end space-x-3">
-            <button
+            {!forceChange && <button
               type="button"
               onClick={onClose}
               className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
-            >
-              Отмена
-            </button>
+            >Отмена</button>}
             <button
               type="submit"
               disabled={loading}

@@ -24,8 +24,12 @@ var publicMethods = map[string]bool{
 }
 
 var adminMethods = map[string]bool{
-	"/kartg.api.AuthService/RegisterUser": true,
-	"/kartg.api.ModelService/UpsertModel": true,
+	"/kartg.api.AuthService/RegisterUser":      true,
+	"/kartg.api.AuthService/ListUsers":         true,
+	"/kartg.api.AuthService/CreateManagedUser": true,
+	"/kartg.api.AuthService/SetUserDisabled":   true,
+	"/kartg.api.AuthService/DeleteManagedUser": true,
+	"/kartg.api.ModelService/UpsertModel":      true,
 }
 
 // LoggingInterceptor логирует каждый gRPC вызов
@@ -92,6 +96,13 @@ func AuthInterceptor(jwtSecret []byte, db *gorm.DB) grpc.UnaryServerInterceptor 
 		userID, ok := claims["user_id"].(float64)
 		if !ok || math.Trunc(userID) != userID || userID < 1 || userID > float64(^uint(0)>>1) {
 			return nil, status.Errorf(codes.Unauthenticated, "неверный claims токена")
+		}
+		var user models.User
+		if err := db.WithContext(ctx).First(&user, uint(userID)).Error; err != nil || user.Disabled {
+			return nil, status.Error(codes.Unauthenticated, "учетная запись недоступна")
+		}
+		if user.PasswordChangeRequired && info.FullMethod != "/kartg.api.AuthService/ChangePassword" && info.FullMethod != "/kartg.api.AuthService/Logout" && info.FullMethod != "/kartg.api.AuthService/GetCurrentUser" {
+			return nil, status.Error(codes.FailedPrecondition, "необходимо сменить временный пароль")
 		}
 
 		// Сохраняем авторизационные claims в контексте.

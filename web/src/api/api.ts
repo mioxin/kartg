@@ -10,6 +10,14 @@ export const api = axios.create({
   },
 })
 
+export const getApiErrorMessage = (error: unknown, fallback: string): string => {
+  if (axios.isAxiosError(error)) {
+    const message = error.response?.data?.message
+    if (typeof message === 'string') return message
+  }
+  return error instanceof Error && error.message ? error.message : fallback
+}
+
 import { useAuthStore } from '../store/authStore'
 
 // Bearer header support is kept for non-browser API clients; browser requests use HttpOnly cookie.
@@ -171,6 +179,8 @@ export interface UserInfo {
   username: string
   fullName: string
   role: string
+  disabled?: boolean
+  passwordChangeRequired?: boolean
 }
 
 export interface LoginRequest {
@@ -200,9 +210,31 @@ export const authApi = {
     return response.data
   },
 
-  changePassword: async (oldPassword: string, newPassword: string) => {
+  changePassword: async (oldPassword: string, newPassword: string): Promise<LoginResponse> => {
     const response = await api.post('/auth/change-password', { old_password: oldPassword, new_password: newPassword })
+    if (response.data?.success !== true) {
+      throw new Error(response.data?.message || 'Не удалось изменить пароль')
+    }
     return response.data
+  },
+
+  listUsers: async (): Promise<UserInfo[]> => {
+    const response = await api.get('/admin/users')
+    return response.data.users || []
+  },
+
+  createManagedUser: async (username: string, fullName: string) => {
+    const response = await api.post('/admin/users', { username, full_name: fullName })
+    return response.data as { user: UserInfo; temporaryPassword: string }
+  },
+
+  setUserDisabled: async (id: number, disabled: boolean): Promise<UserInfo> => {
+    const response = await api.patch(`/admin/users/${id}/status`, { disabled })
+    return response.data
+  },
+
+  deleteManagedUser: async (id: number): Promise<void> => {
+    await api.delete(`/admin/users/${id}`)
   },
 
   logout: async () => {

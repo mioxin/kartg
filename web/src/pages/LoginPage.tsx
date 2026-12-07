@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuthStore } from '../store/authStore'
-import { authApi } from '../api/api'
+import { authApi, getApiErrorMessage } from '../api/api'
 
-const DEFAULT_USERNAME = 'user'
+const DEFAULT_USERNAME = 'admin'
 const STORAGE_KEY = 'kartg_username'
 
 export const LoginPage: React.FC = () => {
@@ -38,10 +38,10 @@ export const LoginPage: React.FC = () => {
       localStorage.setItem(STORAGE_KEY, username)
       
       const response = await authApi.login(username, password)
-      login('', response.user)
-      navigate('/')
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Ошибка при входе. Проверьте логин и пароль.')
+      login(response.token, response.user)
+      navigate(response.user.passwordChangeRequired ? '/change-password' : '/')
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Ошибка при входе. Проверьте логин и пароль.'))
     } finally {
       setLoading(false)
     }
@@ -140,10 +140,7 @@ export const LoginPage: React.FC = () => {
 
             <div className="mt-4 bg-blue-50 border border-blue-200 rounded-md p-3">
               <p className="text-xs text-blue-800">
-                <strong>Пользователи по умолчанию:</strong><br />
-                👤 <code className="bg-white px-2 py-0.5 rounded">admin</code> — администратор<br />
-                👤 <code className="bg-white px-2 py-0.5 rounded">user</code> — обычный пользователь<br />
-                🔑 Пароль: <code className="bg-white px-2 py-0.5 rounded">(пустой)</code> или указан при запуске для admin
+                Начальная запись <code className="bg-white px-2 py-0.5 rounded">user</code> не имеет пароля и не может войти. Обратитесь к администратору за учётной записью.
               </p>
             </div>
           </div>
