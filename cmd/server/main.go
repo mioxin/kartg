@@ -162,66 +162,65 @@ func validateConfig(cfg *Config) error {
 
 // createDefaultAdmin создает пользователя admin с паролем из CLI (если указан)
 func createDefaultAdmin(db *gorm.DB, adminPassword string) error {
-	var count int64
-	db.Model(&models.User{}).Where("username = ? AND deleted_at IS NULL", "admin").Count(&count)
-
-	if count == 0 {
-		// Создаем пользователя admin с паролем из CLI или пустым
-		password := ""
-		if adminPassword != "" {
-			if err := service.ValidatePassword(adminPassword); err != nil {
-				return fmt.Errorf("invalid admin password: %w", err)
-			}
-			// Хешируем пароль из CLI
-			hashedPassword, err := bcrypt.GenerateFromPassword([]byte(adminPassword), bcrypt.DefaultCost)
-			if err != nil {
-				return fmt.Errorf("failed to hash admin password: %w", err)
-			}
-			password = string(hashedPassword)
-		}
-
-		admin := models.User{
-			Username: "admin",
-			Password: password,
-			FullName: "Administrator",
-			Role:     "admin",
-		}
-
-		if err := db.Create(&admin).Error; err != nil {
-			return fmt.Errorf("failed to create admin user: %w", err)
-		}
-
-		if password != "" {
-			slog.Info("✅ Создан пользователь admin (с паролем из CLI)")
-		} else {
-			slog.Info("✅ Создан пользователь admin (без пароля)")
-		}
-		return nil
+	var admin models.User
+	result := db.Unscoped().Where("username = ?", "admin").First(&admin)
+	if result.Error != nil && result.Error != gorm.ErrRecordNotFound {
+		return fmt.Errorf("failed to find admin user: %w", result.Error)
 	}
-
-	// Пользователь уже существует - обновляем пароль если указан новый
-	if adminPassword != "" {
+	if result.Error == gorm.ErrRecordNotFound {
+		if adminPassword == "" {
+			return fmt.Errorf("ADMIN_PASSWORD is required to create the admin account")
+		}
 		if err := service.ValidatePassword(adminPassword); err != nil {
 			return fmt.Errorf("invalid admin password: %w", err)
 		}
-		var admin models.User
-		result := db.Where("username = ?", "admin").First(&admin)
-		if result.Error == nil {
-			hashedPassword, err := bcrypt.GenerateFromPassword([]byte(adminPassword), bcrypt.DefaultCost)
-			if err != nil {
-				return fmt.Errorf("failed to hash new admin password: %w", err)
-			}
-			if err := db.Model(&admin).Updates(map[string]interface{}{
-				"password":         string(hashedPassword),
-				"password_version": admin.PasswordVersion + 1,
-			}).Error; err != nil {
-				return fmt.Errorf("failed to update admin password: %w", err)
-			}
-			slog.Info("🔄 Обновлен пароль пользователя admin")
+		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(adminPassword), bcrypt.DefaultCost)
+		if err != nil {
+			return fmt.Errorf("failed to hash admin password: %w", err)
 		}
+		admin = models.User{Username: "admin", Password: string(hashedPassword), FullName: "Administrator", Role: "admin"}
+		if err := db.Create(&admin).Error; err != nil {
+			return fmt.Errorf("failed to create admin user: %w", err)
+		}
+		slog.Info("✅ Создан пользователь admin с начальным паролем")
+		return nil
 	}
+	if admin.DeletedAt.Valid {
+		return fmt.Errorf("admin account is deleted and cannot be initialized")
+	}
+	if admin.Password != "" {
+		return nil
+	}
+	if adminPassword == "" {
+		return fmt.Errorf("ADMIN_PASSWORD is required to initialize the admin account")
+	}
+	if err := service.ValidatePassword(adminPassword); err != nil {
+		return fmt.Errorf("invalid admin password: %w", err)
+	}
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(adminPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return fmt.Errorf("failed to hash admin password: %w", err)
+	}
+	result = db.Model(&models.User{}).Where("id = ? AND password = ?", admin.ID, "").Updates(map[string]interface{}{
+		"password":         string(hashedPassword),
+		"password_version": gorm.Expr("password_version + 1"),
+	})
+	if result.Error != nil {
+		return fmt.Errorf("failed to initialize admin password: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		var initialized models.User
+		if err := db.First(&initialized, admin.ID).Error; err != nil {
+			return fmt.Errorf("failed to verify admin initialization: %w", err)
+		}
+		if initialized.Password == "" {
+			return fmt.Errorf("admin account was not initialized")
+		}
+		return nil
+	}
+	slog.Info("✅ Установлен начальный пароль для admin")
 
-	return nil // Пользователь уже существует
+	return nil
 }
 
 // createDefaultUser создает пользователя user с пустым паролем
@@ -231,26 +230,23 @@ func createDefaultUser(db *gorm.DB) error {
 	}
 
 	var count int64
-	db.Model(&models.User{}).Where("username = ? AND deleted_at IS NULL", "user").Count(&count)
-
-	if count == 0 {
-		// Создаем пользователя user с пустым паролем
-		user := models.User{
-			Username: "user",
-			Password: "", // Пустой пароль
-			FullName: "User",
-			Role:     "user",
-		}
-
-		if err := db.Create(&user).Error; err != nil {
-			return fmt.Errorf("failed to create user user: %w", err)
-		}
-
-		slog.Info("✅ Создан пользователь user (без пароля)")
+	if err := db.Unscoped().Model(&models.User{}).Where("username = ?", "user").Count(&count).Error; err != nil {
+		return fmt.Errorf("failed to check legacy user: %w", err)
+	}
+	if count > 0 {
 		return nil
 	}
-
-	return nil // Пользователь уже существует
+	user := models.User{
+		Username: "user",
+		Password: "",
+		FullName: "User",
+		Role:     "user",
+	}
+	if err := db.Create(&user).Error; err != nil {
+		return fmt.Errorf("failed to create user user: %w", err)
+	}
+	slog.Info("✅ Создан пользователь user (без пароля)")
+	return nil
 }
 
 // initDatabase инициализирует подключение к базе данных и выполняет миграцию

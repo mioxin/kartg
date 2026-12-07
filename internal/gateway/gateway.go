@@ -99,7 +99,9 @@ func NewGateway(ctx context.Context, cfg Config) (*Gateway, error) {
 	}
 
 	g := &Gateway{
-		mux:        runtime.NewServeMux(),
+		mux: runtime.NewServeMux(runtime.WithMetadata(func(ctx context.Context, r *http.Request) metadata.MD {
+			return requestMetadata(r, cfg.TrustedIngressPeers...)
+		})),
 		clientPool: pool,
 		logger:     logger,
 		config:     cfg,
@@ -436,33 +438,37 @@ func withCORS(handler http.Handler, trustedIngressPeers ...string) http.Handler 
 // withAuthMetadata добавляет bearer или HttpOnly cookie в gRPC metadata.
 func withAuthMetadata(handler http.Handler, trustedIngressPeers ...string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		authHeader := r.Header.Get("Authorization")
-		if authHeader == "" {
-			if cookie, err := r.Cookie("kartg_session"); err == nil {
-				authHeader = "Bearer " + cookie.Value
-			}
-		}
-		pairs := make([]string, 0, 8)
-		if authHeader != "" {
-			pairs = append(pairs, "authorization", authHeader)
-		}
-		if ingressPeerTrusted(r.RemoteAddr, trustedIngressPeers) {
-			if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
-				if clientIP := firstValidForwardedIP(forwarded); clientIP != "" {
-					pairs = append(pairs, "x-forwarded-for", clientIP, "x-trusted-ingress", "true")
-				}
-			} else if realIP := r.Header.Get("X-Real-IP"); realIP != "" {
-				if clientIP := validIP(realIP); clientIP != "" {
-					pairs = append(pairs, "x-real-ip", clientIP, "x-trusted-ingress", "true")
-				}
-			}
-		}
-		if len(pairs) > 0 {
-			ctx := metadata.NewOutgoingContext(r.Context(), metadata.Pairs(pairs...))
-			r = r.WithContext(ctx)
+		md := requestMetadata(r, trustedIngressPeers...)
+		if len(md) > 0 {
+			r = r.WithContext(metadata.NewOutgoingContext(r.Context(), md))
 		}
 		handler.ServeHTTP(w, r)
 	})
+}
+
+func requestMetadata(r *http.Request, trustedIngressPeers ...string) metadata.MD {
+	authHeader := r.Header.Get("Authorization")
+	if authHeader == "" {
+		if cookie, err := r.Cookie("kartg_session"); err == nil {
+			authHeader = "Bearer " + cookie.Value
+		}
+	}
+	pairs := make([]string, 0, 8)
+	if authHeader != "" {
+		pairs = append(pairs, "authorization", authHeader)
+	}
+	if ingressPeerTrusted(r.RemoteAddr, trustedIngressPeers) {
+		if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
+			if clientIP := firstValidForwardedIP(forwarded); clientIP != "" {
+				pairs = append(pairs, "x-forwarded-for", clientIP, "x-trusted-ingress", "true")
+			}
+		} else if realIP := r.Header.Get("X-Real-IP"); realIP != "" {
+			if clientIP := validIP(realIP); clientIP != "" {
+				pairs = append(pairs, "x-real-ip", clientIP, "x-trusted-ingress", "true")
+			}
+		}
+	}
+	return metadata.Pairs(pairs...)
 }
 
 func ingressPeerTrusted(remoteAddr string, trustedPeers []string) bool {
@@ -547,7 +553,7 @@ func withLoginCookie(next http.Handler, trustedIngressPeers ...string) http.Hand
 			}
 			http.SetCookie(w, &http.Cookie{Name: "kartg_session", Value: "", Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: -1, Expires: time.Unix(1, 0)})
 		}
-		if r.URL.Path == "/api/v1/auth/login" && capture.status == http.StatusOK {
+		if (r.URL.Path == "/api/v1/auth/login" || r.URL.Path == "/api/v1/auth/change-password") && capture.status == http.StatusOK {
 			var response struct {
 				Token string `json:"token"`
 			}

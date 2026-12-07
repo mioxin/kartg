@@ -372,6 +372,18 @@ func TestHSTS(t *testing.T) {
 	}
 }
 
+func TestRequestMetadataForSessionCookie(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "http://kartg.local/api/v1/auth/me", nil)
+	req.AddCookie(&http.Cookie{Name: "kartg_session", Value: "session-token"})
+
+	md := requestMetadata(req)
+	require.Equal(t, []string{"Bearer session-token"}, md.Get("authorization"))
+
+	req.Header.Set("Authorization", "Bearer header-token")
+	md = requestMetadata(req)
+	require.Equal(t, []string{"Bearer header-token"}, md.Get("authorization"))
+}
+
 func TestLogoutCookie(t *testing.T) {
 	for _, status := range []int{http.StatusOK, http.StatusNoContent} {
 		t.Run(http.StatusText(status), func(t *testing.T) {

@@ -1,12 +1,12 @@
 import React from 'react'
-import { BrowserRouter, Routes, Route, Link, Navigate, useNavigate } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { CartridgesPage } from './pages/CartridgesPage'
 import { OperationsPage } from './pages/OperationsPage'
 import { AnalyticsPage } from './pages/AnalyticsPage'
 import { LoginPage } from './pages/LoginPage'
 import { ToastContainer } from './components/ToastContainer'
 import { ChangePasswordModal } from './components/ChangePasswordModal'
-import { RegisterUserModal } from './components/RegisterUserModal'
+import { AdminUsersPage } from './pages/AdminUsersPage'
 import { useCartridgeStore } from './store/cartridgeStore'
 import { useAuthStore } from './store/authStore'
 import { authApi } from './api/api'
@@ -17,10 +17,17 @@ interface ProtectedRouteProps {
 }
 
 const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
-  const { isAuthenticated } = useAuthStore()
+  const { isAuthenticated, user } = useAuthStore()
+  const location = useLocation()
   
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />
+  }
+  if (user?.passwordChangeRequired && location.pathname !== '/change-password') {
+    return <Navigate to="/change-password" replace />
+  }
+  if (location.pathname.startsWith('/admin') && user?.role !== 'admin') {
+    return <Navigate to="/" replace />
   }
   
   return <>{children}</>
@@ -40,7 +47,6 @@ const AppNav: React.FC = () => {
   }, [])
 
   const [showChangePassword, setShowChangePassword] = React.useState(false)
-  const [showRegisterUser, setShowRegisterUser] = React.useState(false)
 
   const handleLogout = async () => {
     try {
@@ -59,7 +65,7 @@ const AppNav: React.FC = () => {
             <Link to="/" className="text-xl font-bold text-gray-800">
               kartg 🖨️
             </Link>
-            {isAuthenticated && (
+            {isAuthenticated && !user?.passwordChangeRequired && (
               <div className="ml-10 flex items-baseline space-x-4">
                 <Link to="/cartridges" className="text-gray-600 hover:text-gray-900 px-3 py-2 rounded-md text-sm font-medium">
                   Картриджи
@@ -76,30 +82,26 @@ const AppNav: React.FC = () => {
           <div className="flex items-center space-x-4">
             {isAuthenticated && user && (
               <>
-                <div className="flex items-center space-x-2">
-                  {/* Кнопка смены пароля - для всех кроме admin */}
-                  {user.role !== 'admin' && (
-                    <button
-                      onClick={() => setShowChangePassword(true)}
-                      className="text-sm text-gray-600 hover:text-gray-900 flex items-center space-x-1"
-                      title="Сменить пароль"
-                    >
-                      <span>🔑</span>
-                      <span>Сменить пароль</span>
-                    </button>
-                  )}
-                  {/* Кнопка регистрации пользователя - только для admin */}
+                {!user.passwordChangeRequired && <div className="flex items-center space-x-2">
+                  <button
+                    onClick={() => setShowChangePassword(true)}
+                    className="text-sm text-gray-600 hover:text-gray-900 flex items-center space-x-1"
+                    title="Сменить пароль"
+                  >
+                    <span>🔑</span>
+                    <span>Сменить пароль</span>
+                  </button>
                   {user.role === 'admin' && (
                     <button
-                      onClick={() => setShowRegisterUser(true)}
+                      onClick={() => navigate('/admin/users')}
                       className="text-sm text-gray-600 hover:text-gray-900 flex items-center space-x-1"
-                      title="Зарегистрировать пользователя"
+                      title="Управление пользователями"
                     >
-                      <span>👤</span>
-                      <span>Регистрация</span>
+                      <span>👥</span>
+                      <span>Пользователи</span>
                     </button>
                   )}
-                </div>
+                </div>}
                 <span className="text-sm text-gray-600">
                   👤 {user.fullName || user.username} ({user.role})
                 </span>
@@ -120,13 +122,13 @@ const AppNav: React.FC = () => {
         isOpen={showChangePassword}
         onClose={() => setShowChangePassword(false)}
       />
-      <RegisterUserModal
-        isOpen={showRegisterUser}
-        onClose={() => setShowRegisterUser(false)}
-        onRegistered={() => {}}
-      />
     </nav>
   )
+}
+
+const MandatoryPasswordChangePage: React.FC = () => {
+  const navigate = useNavigate()
+  return <ChangePasswordModal isOpen forceChange onClose={() => navigate('/')} />
 }
 
 function App() {
@@ -140,6 +142,8 @@ function App() {
         <main className="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
           <Routes>
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/change-password" element={<ProtectedRoute><MandatoryPasswordChangePage /></ProtectedRoute>} />
+            <Route path="/admin/users" element={<ProtectedRoute><AdminUsersPage /></ProtectedRoute>} />
             <Route path="/" element={
               <ProtectedRoute>
                 <HomePage />
