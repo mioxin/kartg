@@ -128,22 +128,6 @@ export const LoginPage: React.FC = () => {
             </div>
           </form>
 
-          <div className="mt-6">
-            <div className="relative">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-gray-300" />
-              </div>
-              <div className="relative flex justify-center text-sm">
-                <span className="px-2 bg-white text-gray-500">Учетные данные</span>
-              </div>
-            </div>
-
-            <div className="mt-4 bg-blue-50 border border-blue-200 rounded-md p-3">
-              <p className="text-xs text-blue-800">
-                Начальная запись <code className="bg-white px-2 py-0.5 rounded">user</code> не имеет пароля и не может войти. Обратитесь к администратору за учётной записью.
-              </p>
-            </div>
-          </div>
         </div>
       </div>
     </div>
