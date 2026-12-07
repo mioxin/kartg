@@ -273,11 +273,6 @@ export const OperationsPage: React.FC = () => {
 
     // Если есть не найденные - показываем модальное окно регистрации
     if (notFoundIds.length > 0) {
-      if (!canOperate) {
-        setInputId('')
-        addToast(`Не найдены картриджи: ${notFoundIds.join(', ')}. Аналитик не может регистрировать картриджи.`, 'error')
-        return
-      }
       setBulkCartridgesToRegister(notFoundIds.map(id => ({ id, model: '' })))
       setShowBulkRegisterModal(true)
     } else {

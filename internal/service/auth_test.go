@@ -522,6 +522,20 @@ func TestAuthInterceptorRoleProtection(t *testing.T) {
 		}
 	})
 
+	t.Run("analyst is denied unrecognized methods by default", func(t *testing.T) {
+		token, err := authSvc.generateToken(analyst)
+		require.NoError(t, err)
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+token))
+		methodInfo := &grpc.UnaryServerInfo{FullMethod: "/kartg.api.FutureService/ExecuteOperation"}
+		handlerCalled := false
+		_, err = interceptor(ctx, nil, methodInfo, func(ctx context.Context, req any) (any, error) {
+			handlerCalled = true
+			return "ok", nil
+		})
+		require.Equal(t, codes.PermissionDenied, status.Code(err))
+		require.False(t, handlerCalled)
+	})
+
 	t.Run("analyst can read data and generate reports", func(t *testing.T) {
 		token, err := authSvc.generateToken(analyst)
 		require.NoError(t, err)
