@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/mioxin/kartg/api/proto"
 	"github.com/mioxin/kartg/internal/models"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -30,6 +31,14 @@ var adminMethods = map[string]bool{
 	"/kartg.api.AuthService/SetUserDisabled":   true,
 	"/kartg.api.AuthService/DeleteManagedUser": true,
 	"/kartg.api.ModelService/UpsertModel":      true,
+}
+
+var analystDeniedMethods = map[string]bool{
+	proto.CartridgeService_RegisterCartridge_FullMethodName: true,
+	proto.OperationService_SendToRefill_FullMethodName:      true,
+	proto.OperationService_ReceiveFromRefill_FullMethodName: true,
+	proto.OperationService_RetireCartridge_FullMethodName:   true,
+	proto.ModelService_UpsertModel_FullMethodName:           true,
 }
 
 // LoggingInterceptor логирует каждый gRPC вызов
@@ -112,6 +121,9 @@ func AuthInterceptor(jwtSecret []byte, db *gorm.DB) grpc.UnaryServerInterceptor 
 
 		if adminMethods[info.FullMethod] && role != "admin" {
 			return nil, status.Error(codes.PermissionDenied, "требуется роль administrator")
+		}
+		if role == models.RoleAnalyst && analystDeniedMethods[info.FullMethod] {
+			return nil, status.Error(codes.PermissionDenied, "аналитик не может выполнять операции")
 		}
 
 		return handler(ctx, req)

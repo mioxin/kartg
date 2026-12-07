@@ -5,8 +5,10 @@ import { Modal } from '../components/Modal'
 import { RegisterForm } from '../components/RegisterForm'
 import { OperationForm } from '../components/OperationForm'
 import { HistoryModal } from '../components/HistoryModal'
+import { useAuthStore } from '../store/authStore'
 
 export const CartridgesPage: React.FC = () => {
+  const canOperate = useAuthStore(state => state.user?.role !== 'analyst')
   const {
     cartridges,
     totalCount,
@@ -111,7 +113,8 @@ export const CartridgesPage: React.FC = () => {
         <h2 className="text-2xl font-bold text-gray-900">Картриджи</h2>
         <button
           onClick={() => setShowRegisterModal(true)}
-          className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 font-medium"
+          disabled={!canOperate}
+          className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 font-medium disabled:cursor-not-allowed disabled:opacity-50"
         >
           + Зарегистрировать
         </button>
@@ -167,6 +170,7 @@ export const CartridgesPage: React.FC = () => {
         ) : (
           <CartridgeTable
             cartridges={cartridges}
+            canOperate={canOperate}
             onSendToRefill={handleSendToRefill}
             onReceiveFromRefill={handleReceiveFromRefill}
             onRetire={handleRetire}
@@ -208,6 +212,7 @@ export const CartridgesPage: React.FC = () => {
         <RegisterForm
           onSubmit={handleRegister}
           onCancel={() => setShowRegisterModal(false)}
+          disabled={!canOperate}
         />
       </Modal>
 
@@ -225,6 +230,7 @@ export const CartridgesPage: React.FC = () => {
           operationType={operationType}
           onSubmit={handleOperationSubmit}
           onCancel={() => setShowOperationModal(false)}
+          disabled={!canOperate}
         />
       </Modal>
 

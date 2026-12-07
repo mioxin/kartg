@@ -19,6 +19,7 @@ const statusLabels: Record<string, { label: string; color: string }> = {
 
 interface CartridgeTableProps {
   cartridges: Cartridge[]
+  canOperate: boolean
   onSendToRefill: (id: string) => void
   onReceiveFromRefill: (id: string) => void
   onRetire: (id: string) => void
@@ -27,6 +28,7 @@ interface CartridgeTableProps {
 
 export const CartridgeTable: React.FC<CartridgeTableProps> = ({
   cartridges,
+  canOperate,
   onSendToRefill,
   onReceiveFromRefill,
   onRetire,
@@ -114,7 +116,8 @@ export const CartridgeTable: React.FC<CartridgeTableProps> = ({
                 {cartridge.status !== 'CARTRIDGE_STATUS_REFILLING' && (
                   <button
                     onClick={() => onSendToRefill(cartridge.id)}
-                    className="text-yellow-600 hover:text-yellow-900 text-sm font-medium"
+                    disabled={!canOperate}
+                    className="text-yellow-600 hover:text-yellow-900 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40"
                     title="Отправить на заправку"
                   >
                     🔄
@@ -123,7 +126,8 @@ export const CartridgeTable: React.FC<CartridgeTableProps> = ({
                 {cartridge.status === 'CARTRIDGE_STATUS_REFILLING' && (
                   <button
                     onClick={() => onReceiveFromRefill(cartridge.id)}
-                    className="text-green-600 hover:text-green-900 text-sm font-medium"
+                    disabled={!canOperate}
+                    className="text-green-600 hover:text-green-900 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40"
                     title="Принять с заправки"
                   >
                     ✅
@@ -131,7 +135,8 @@ export const CartridgeTable: React.FC<CartridgeTableProps> = ({
                 )}
                 <button
                   onClick={() => onRetire(cartridge.id)}
-                  className="text-red-600 hover:text-red-900 text-sm font-medium"
+                  disabled={!canOperate}
+                  className="text-red-600 hover:text-red-900 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40"
                   title="Утилизировать"
                 >
                   🗑️

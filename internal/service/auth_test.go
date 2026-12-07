@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -463,8 +464,10 @@ func TestAuthInterceptorRoleProtection(t *testing.T) {
 	secret := []byte("test-secret-key-longer-than-32-characters")
 	admin := models.User{Username: "interceptor-admin", Password: "hashed", Role: "admin"}
 	regular := models.User{Username: "interceptor-user", Password: "hashed", Role: "user"}
+	analyst := models.User{Username: "interceptor-analyst", Password: "hashed", Role: models.RoleAnalyst}
 	require.NoError(t, testDB.Create(&admin).Error)
 	require.NoError(t, testDB.Create(&regular).Error)
+	require.NoError(t, testDB.Create(&analyst).Error)
 	authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: string(secret), TokenHours: 24})
 	interceptor := AuthInterceptor(secret, testDB)
 
@@ -492,6 +495,107 @@ func TestAuthInterceptorRoleProtection(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "ok", response)
 	})
+
+	t.Run("analyst cannot call mutation methods", func(t *testing.T) {
+		token, err := authSvc.generateToken(analyst)
+		require.NoError(t, err)
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+token))
+
+		mutationMethods := []string{
+			proto.CartridgeService_RegisterCartridge_FullMethodName,
+			proto.OperationService_SendToRefill_FullMethodName,
+			proto.OperationService_ReceiveFromRefill_FullMethodName,
+			proto.OperationService_RetireCartridge_FullMethodName,
+			proto.ModelService_UpsertModel_FullMethodName,
+		}
+		for _, method := range mutationMethods {
+			t.Run(method, func(t *testing.T) {
+				handlerCalled := false
+				methodInfo := &grpc.UnaryServerInfo{FullMethod: method}
+				_, err := interceptor(ctx, nil, methodInfo, func(ctx context.Context, req any) (any, error) {
+					handlerCalled = true
+					return "ok", nil
+				})
+				require.Equal(t, codes.PermissionDenied, status.Code(err))
+				require.False(t, handlerCalled)
+			})
+		}
+	})
+
+	t.Run("analyst can read data and generate reports", func(t *testing.T) {
+		token, err := authSvc.generateToken(analyst)
+		require.NoError(t, err)
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+token))
+		readMethods := []string{
+			proto.CartridgeService_ListCartridges_FullMethodName,
+			proto.OperationService_GetCartridgeHistory_FullMethodName,
+			proto.OperationService_GenerateAct_FullMethodName,
+			proto.AnalyticsService_GetGlobalStats_FullMethodName,
+			proto.ModelService_ListModels_FullMethodName,
+			proto.AuthService_ChangePassword_FullMethodName,
+		}
+
+		for _, method := range readMethods {
+			t.Run(method, func(t *testing.T) {
+				methodInfo := &grpc.UnaryServerInfo{FullMethod: method}
+				response, err := interceptor(ctx, nil, methodInfo, handler)
+				require.NoError(t, err)
+				require.Equal(t, "ok", response)
+			})
+		}
+	})
+
+	t.Run("regular user retains cartridge registration access", func(t *testing.T) {
+		token, err := authSvc.generateToken(regular)
+		require.NoError(t, err)
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+token))
+		methodInfo := &grpc.UnaryServerInfo{FullMethod: "/kartg.api.CartridgeService/RegisterCartridge"}
+		response, err := interceptor(ctx, nil, methodInfo, handler)
+		require.NoError(t, err)
+		require.Equal(t, "ok", response)
+	})
+}
+
+func TestAuthServiceServer_CreateManagedUserRole(t *testing.T) {
+	testDB := setupTestDB(t)
+	admin := models.User{Username: "managed-user-admin", Password: "hashed", Role: models.RoleAdmin}
+	require.NoError(t, testDB.Create(&admin).Error)
+	authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
+	ctx := context.WithValue(context.Background(), userKey, admin.ID)
+
+	tests := []struct {
+		name        string
+		role        string
+		wantRole    string
+		wantErrCode codes.Code
+	}{
+		{name: "default user role", wantRole: models.RoleUser},
+		{name: "analyst role", role: models.RoleAnalyst, wantRole: models.RoleAnalyst},
+		{name: "admin role is rejected", role: models.RoleAdmin, wantErrCode: codes.InvalidArgument},
+		{name: "unknown role is rejected", role: "auditor", wantErrCode: codes.InvalidArgument},
+	}
+
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			response, err := authSvc.CreateManagedUser(ctx, &proto.CreateManagedUserRequest{
+				Username: fmt.Sprintf("analystrole%d", i),
+				Role:     tt.role,
+			})
+			if tt.wantErrCode != codes.OK {
+				require.Equal(t, tt.wantErrCode, status.Code(err))
+				return
+			}
+
+			require.NoError(t, err)
+			require.Equal(t, tt.wantRole, response.User.Role)
+			require.NotEmpty(t, response.TemporaryPassword)
+			require.True(t, response.User.PasswordChangeRequired)
+
+			var stored models.User
+			require.NoError(t, testDB.Where("username = ?", response.User.Username).First(&stored).Error)
+			require.Equal(t, tt.wantRole, stored.Role)
+		})
+	}
 }
 
 // TestAuthService_GetCurrentUser тестирует получение текущего пользователя

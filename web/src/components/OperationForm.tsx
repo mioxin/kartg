@@ -6,6 +6,7 @@ interface OperationFormProps {
   operationType: 'send' | 'receive' | 'retire'
   onSubmit: (cartridgeId: string, comment: string) => Promise<void>
   onCancel: () => void
+  disabled: boolean
 }
 
 interface FormData {
@@ -38,6 +39,7 @@ export const OperationForm: React.FC<OperationFormProps> = ({
   operationType,
   onSubmit,
   onCancel,
+  disabled,
 }) => {
   const config = operationConfig[operationType]
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<FormData>({
@@ -47,6 +49,7 @@ export const OperationForm: React.FC<OperationFormProps> = ({
   })
 
   const handleFormSubmit = async (data: FormData) => {
+    if (disabled) return
     await onSubmit(cartridgeId, data.comment)
   }
 
@@ -94,7 +97,7 @@ export const OperationForm: React.FC<OperationFormProps> = ({
           </button>
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={disabled || isSubmitting}
             className={`px-4 py-2 text-sm font-medium text-white border border-transparent rounded-md disabled:opacity-50 ${config.submitColor}`}
           >
             {isSubmitting ? 'Обработка...' : config.submitText}
