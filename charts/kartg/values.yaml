@@ -42,6 +42,8 @@ config:
   logLevel: info
   webRoot: /app/web
 
+env: []
+
 secret:
   existingSecret: ""
   jwtSecret: ""

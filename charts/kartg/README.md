@@ -8,6 +8,8 @@ Use `image.digest` to pin an image by digest. Set `imagePullSecrets` for a priva
 
 The default Service is ClusterIP. For external access, set `ingress.enabled` and `ingress.host`, then set the ingress class, annotations and TLS Secret if your ingress controller requires them. You can also manage external routing in the cluster configuration.
 
+Use the `env` list to pass additional environment variables to the container. When KartG is behind a TLS-terminating reverse proxy, set `TRUSTED_INGRESS_PEERS` to the proxy source IPs or CIDRs so KartG can safely interpret forwarded protocol and client IP headers.
+
 ```bash
 helm lint ./charts/kartg -f values.override.yaml
 helm upgrade --install kartg ./charts/kartg --namespace <namespace> -f values.override.yaml
