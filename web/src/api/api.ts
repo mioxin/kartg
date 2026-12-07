@@ -20,9 +20,14 @@ export const getApiErrorMessage = (error: unknown, fallback: string): string => 
 
 import { useAuthStore } from '../store/authStore'
 
+const requestSessionRevisions = new WeakMap<object, number>()
+
 // Bearer header support is kept for non-browser API clients; browser requests use HttpOnly cookie.
 api.interceptors.request.use(
-  (config) => config,
+  (config) => {
+    requestSessionRevisions.set(config, useAuthStore.getState().sessionRevision)
+    return config
+  },
   (error) => Promise.reject(error)
 )
 
@@ -30,8 +35,12 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error?.response?.status === 401) {
-      useAuthStore.getState().logout()
+    const requestRevision = error?.config && requestSessionRevisions.get(error.config)
+    const authState = useAuthStore.getState()
+    if (error?.response?.status === 401
+      && authState.isAuthenticated
+      && requestRevision === authState.sessionRevision) {
+      authState.logout()
     }
     return Promise.reject(error)
   }

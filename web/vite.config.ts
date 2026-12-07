@@ -17,7 +17,7 @@ export default defineConfig(({ command, mode }) => {
       proxy: {
         '/api': {
           target: `http://localhost:${httpPort}`,
-          changeOrigin: true,
+          changeOrigin: false,
         },
       },
     },
