@@ -387,7 +387,7 @@ func (s *AuthServiceServer) RegisterUser(ctx context.Context, req *proto.Registe
 
 	if err := s.db.Create(&user).Error; err != nil {
 		slog.Error("Ошибка при создании пользователя", "error", err)
-		return nil, status.Errorf(codes.Internal, "error_registration_failed: %v", err)
+		return nil, status.Error(codes.Internal, "error.registration_failed")
 	}
 
 	slog.Info("Пользователь зарегистрирован", "user_id", user.ID, "username", user.Username)

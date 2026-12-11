@@ -59,7 +59,6 @@
   "auth.account_changed": "Account has changed; refresh the user list",
 
   "error.internal": "Internal server error",
-  "error.internal_server": "Internal server error",
   "error.invalid_request": "Invalid request",
   "error.method_not_allowed": "Method not allowed",
   "error.not_found": "Not found",
@@ -69,6 +68,9 @@
   "error.registration_failed": "Error registering cartridge",
   "error.model_lookup_failed": "Error looking up model",
   "error.model_creation_failed": "Error creating model",
+  "error.model_update_failed": "Error updating model",
+  "error.model_usage_update_failed": "Error updating model usage",
+  "error.out_of_range": "Value exceeds allowed range",
   "error.comment_too_long": "Comment is too long (maximum 500 characters)",
   "error.state_changed": "Cartridge has already changed state",
   "error.send_failed": "Error sending for refill",

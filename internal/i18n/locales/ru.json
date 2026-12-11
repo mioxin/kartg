@@ -59,7 +59,6 @@
   "auth.account_changed": "Учетная запись изменилась; обновите список пользователей",
 
   "error.internal": "Внутренняя ошибка сервера",
-  "error.internal_server": "Внутренняя ошибка сервера",
   "error.invalid_request": "Неверный запрос",
   "error.method_not_allowed": "Метод не разрешён",
   "error.not_found": "Не найдено",
@@ -69,6 +68,9 @@
   "error.registration_failed": "Ошибка при регистрации",
   "error.model_lookup_failed": "Ошибка при поиске модели",
   "error.model_creation_failed": "Ошибка при создании модели",
+  "error.model_update_failed": "Ошибка при обновлении модели",
+  "error.model_usage_update_failed": "Ошибка при обновлении использования модели",
+  "error.out_of_range": "Значение превышает допустимый диапазон",
   "error.comment_too_long": "Комментарий слишком длинный (максимум 500 символов)",
   "error.state_changed": "Картридж уже изменил состояние",
   "error.send_failed": "Ошибка при отправке",

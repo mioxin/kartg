@@ -86,14 +86,14 @@ func (r *GORMRepository) Register(id, model string) (*models.Cartridge, error) {
 		})
 
 		if result.Error != nil {
-			return fmt.Errorf("error_registration_failed: %w", result.Error)
+			return fmt.Errorf("error.registration_failed: %w", result.Error)
 		}
 
 		// Если картридж уже существовал и модель отличается - обновляем
 		if result.RowsAffected == 0 && cartridge.Model != model && model != "" {
 			slog.Info("Обновление модели картриджа", "id", id, "old_model", cartridge.Model, "new_model", model)
 			if err := tx.Model(&cartridge).Update("model", model).Error; err != nil {
-				return fmt.Errorf("error_model_update_failed: %w", err)
+				return fmt.Errorf("error.model_update_failed: %w", err)
 			}
 			cartridge.Model = model
 		}
@@ -105,7 +105,7 @@ func (r *GORMRepository) Register(id, model string) (*models.Cartridge, error) {
 
 			modelResult := tx.Where("name = ?", model).First(&cartridgeModel)
 			if modelResult.Error != nil && !errors.Is(modelResult.Error, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("error_model_lookup_failed: %w", modelResult.Error)
+				return fmt.Errorf("error.model_lookup_failed: %w", modelResult.Error)
 			}
 
 			if errors.Is(modelResult.Error, gorm.ErrRecordNotFound) {
@@ -117,7 +117,7 @@ func (r *GORMRepository) Register(id, model string) (*models.Cartridge, error) {
 					CreatedAt:  now,
 				}
 				if err := tx.Create(&cartridgeModel).Error; err != nil {
-					return fmt.Errorf("error_model_creation_failed: %w", err)
+					return fmt.Errorf("error.model_creation_failed: %w", err)
 				}
 				slog.Info("Создана новая модель в справочнике", "name", model)
 			} else {
@@ -126,7 +126,7 @@ func (r *GORMRepository) Register(id, model string) (*models.Cartridge, error) {
 					"usage_count":  gorm.Expr("usage_count + 1"),
 					"last_used_at": now,
 				}).Error; err != nil {
-				return fmt.Errorf("error_model_update_failed: %w", err)
+				return fmt.Errorf("error.model_usage_update_failed: %w", err)
 			}
 			}
 		}
@@ -143,7 +143,7 @@ func (r *GORMRepository) Register(id, model string) (*models.Cartridge, error) {
 	})
 
 	if err != nil {
-		return nil, status.Error(codes.Internal, "error_registration_failed")
+		return nil, status.Error(codes.Internal, "error.registration_failed")
 	}
 
 	return &cartridge, nil
@@ -225,7 +225,7 @@ func getCartridgeByID(tx *gorm.DB, id string) (*models.Cartridge, error) {
 		if err == gorm.ErrRecordNotFound {
 			return nil, status.Error(codes.NotFound, "cartridge_not_found")
 		}
-		return nil, status.Error(codes.Internal, "error_internal")
+		return nil, status.Error(codes.Internal, "error.internal")
 	}
 	return &cartridge, nil
 }
@@ -352,7 +352,7 @@ func (s *CartridgeServiceServer) ListCartridges(ctx context.Context, req *proto.
 
 	cartridges, total, err := s.repo.ListWithStatus(req.Search, cartridgeStatus, req.Page, req.PageSize)
 	if err != nil {
-		return nil, status.Error(codes.Internal, "error_internal")
+		return nil, status.Error(codes.Internal, "error.internal")
 	}
 
 	protoCartridges := make([]*proto.Cartridge, len(cartridges))
@@ -362,7 +362,7 @@ func (s *CartridgeServiceServer) ListCartridges(ctx context.Context, req *proto.
 
 	totalCount, ok := safeInt32FromInt64(total)
 	if !ok {
-		return nil, status.Error(codes.OutOfRange, "error_out_of_range")
+		return nil, status.Error(codes.OutOfRange, "error.out_of_range")
 	}
 
 	return &proto.ListCartridgesResponse{
@@ -443,7 +443,7 @@ func (s *OperationServiceServer) SendToRefill(ctx context.Context, req *proto.Se
 
 	// Валидация комментария
 	if len(req.Comment) > 500 {
-		return nil, status.Error(codes.InvalidArgument, "error_comment_too_long")
+		return nil, status.Error(codes.InvalidArgument, "error.comment_too_long")
 	}
 
 	cartridge, err := getCartridgeByID(s.db, req.CartridgeId)
@@ -465,7 +465,7 @@ func (s *OperationServiceServer) SendToRefill(ctx context.Context, req *proto.Se
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
-			return status.Error(codes.FailedPrecondition, "error_state_changed")
+			return status.Error(codes.FailedPrecondition, "error.state_changed")
 		}
 
 		// Создаем транзакцию операции
@@ -483,7 +483,7 @@ func (s *OperationServiceServer) SendToRefill(ctx context.Context, req *proto.Se
 		if grpcStatus, ok := status.FromError(err); ok && grpcStatus.Code() == codes.FailedPrecondition {
 			return nil, err
 		}
-		return nil, status.Error(codes.Internal, "error_send_failed")
+		return nil, status.Error(codes.Internal, "error.send_failed")
 	}
 
 	cartridge.Status = models.CartridgeStatusRefilling
@@ -501,7 +501,7 @@ func (s *OperationServiceServer) ReceiveFromRefill(ctx context.Context, req *pro
 
 	// Валидация комментария
 	if len(req.Comment) > 500 {
-		return nil, status.Error(codes.InvalidArgument, "error_comment_too_long")
+		return nil, status.Error(codes.InvalidArgument, "error.comment_too_long")
 	}
 
 	cartridge, err := getCartridgeByID(s.db, req.CartridgeId)
@@ -537,13 +537,13 @@ func (s *OperationServiceServer) ReceiveFromRefill(ctx context.Context, req *pro
 	})
 
 	if err != nil {
-		return nil, status.Error(codes.Internal, "error_receive_failed")
+		return nil, status.Error(codes.Internal, "error.receive_failed")
 	}
 
 	// Перечитываем картридж для получения актуального счетчика
 	var updatedCartridge models.Cartridge
 	if err := s.db.WithContext(ctx).First(&updatedCartridge, "id = ?", req.CartridgeId).Error; err != nil {
-		return nil, status.Error(codes.Internal, "error_internal")
+		return nil, status.Error(codes.Internal, "error.internal")
 	}
 	return toProtoCartridge(&updatedCartridge), nil
 }
@@ -559,7 +559,7 @@ func (s *OperationServiceServer) RetireCartridge(ctx context.Context, req *proto
 
 	// Валидация комментария
 	if len(req.Comment) > 500 {
-		return nil, status.Error(codes.InvalidArgument, "error_comment_too_long")
+		return nil, status.Error(codes.InvalidArgument, "error.comment_too_long")
 	}
 
 	cartridge, err := getCartridgeByID(s.db, req.CartridgeId)
@@ -597,7 +597,7 @@ func (s *OperationServiceServer) RetireCartridge(ctx context.Context, req *proto
 	})
 
 	if err != nil {
-		return nil, status.Error(codes.Internal, "error_retire_failed")
+		return nil, status.Error(codes.Internal, "error.retire_failed")
 	}
 
 	cartridge.Status = models.CartridgeStatusRetired
@@ -611,7 +611,7 @@ func (s *OperationServiceServer) GetCartridgeHistory(ctx context.Context, req *p
 	result := s.db.WithContext(ctx).Where("cartridge_id = ?", req.CartridgeId).Order("timestamp DESC").Find(&transactions)
 
 	if result.Error != nil {
-		return nil, status.Error(codes.Internal, "error_history_failed")
+		return nil, status.Error(codes.Internal, "error.history_failed")
 	}
 
 	protoTransactions := make([]*proto.Transaction, len(transactions))
@@ -632,10 +632,10 @@ func (s *OperationServiceServer) GenerateAct(ctx context.Context, req *proto.Gen
 	if len(req.CartridgeIds) == 0 {
 		// Генерируем акт для всех картриджей, которые сейчас находятся на заправке
 		if err := s.db.WithContext(ctx).Where("status = ?", models.CartridgeStatusRefilling).Find(&cartridges).Error; err != nil {
-			return nil, status.Error(codes.Internal, "error_internal")
+			return nil, status.Error(codes.Internal, "error.internal")
 		}
 		if len(cartridges) == 0 {
-			return nil, status.Error(codes.NotFound, "error_act_not_found")
+			return nil, status.Error(codes.NotFound, "error.act_not_found")
 		}
 		ids = make([]string, len(cartridges))
 		for i, c := range cartridges {
@@ -644,10 +644,10 @@ func (s *OperationServiceServer) GenerateAct(ctx context.Context, req *proto.Gen
 	} else {
 		ids = req.CartridgeIds
 		if err := s.db.WithContext(ctx).Where("id IN ?", ids).Find(&cartridges).Error; err != nil {
-			return nil, status.Error(codes.Internal, "error_internal")
+			return nil, status.Error(codes.Internal, "error.internal")
 		}
 		if len(cartridges) != len(ids) {
-			return nil, status.Error(codes.NotFound, "error_act_not_all_found")
+			return nil, status.Error(codes.NotFound, "error.act_not_all_found")
 		}
 	}
 
@@ -657,9 +657,9 @@ func (s *OperationServiceServer) GenerateAct(ctx context.Context, req *proto.Gen
 	if err := s.db.WithContext(ctx).Where("cartridge_id IN ? AND type = ?", ids, models.OperationTypeSendToRefill).
 		Order("timestamp DESC").First(&latestSend).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, status.Error(codes.NotFound, "error_act_no_send_records")
+			return nil, status.Error(codes.NotFound, "error.act_no_send_records")
 		}
-		return nil, status.Error(codes.Internal, "error_act_date_failed")
+		return nil, status.Error(codes.Internal, "error.act_date_failed")
 	}
 
 	lang := i18n.GetLanguageFromContext(ctx)
@@ -719,7 +719,7 @@ func (s *AnalyticsServiceServer) GetRefillsStats(ctx context.Context, req *proto
 		Where("type = ? AND timestamp BETWEEN ? AND ?",
 			models.OperationTypeReceiveFromRefill, startTime, endTime)
 	if err := countQuery.Count(&count).Error; err != nil {
-		return nil, status.Error(codes.Internal, "error_stats_failed")
+		return nil, status.Error(codes.Internal, "error.stats_failed")
 	}
 
 	// Считаем уникальные картриджи
@@ -728,7 +728,7 @@ func (s *AnalyticsServiceServer) GetRefillsStats(ctx context.Context, req *proto
 		Where("type = ? AND timestamp BETWEEN ? AND ?",
 			models.OperationTypeReceiveFromRefill, startTime, endTime)
 	if err := distinctQuery.Count(&uniqueCartridges).Error; err != nil {
-		return nil, status.Error(codes.Internal, "error_stats_failed")
+		return nil, status.Error(codes.Internal, "error.stats_failed")
 	}
 
 	slog.Info("Получение статистики заправок",
@@ -739,11 +739,11 @@ func (s *AnalyticsServiceServer) GetRefillsStats(ctx context.Context, req *proto
 
 	totalRefills, ok := safeInt32FromInt64(count)
 	if !ok {
-		return nil, status.Error(codes.OutOfRange, "количество заправок превышает допустимый диапазон")
+		return nil, status.Error(codes.OutOfRange, "error.out_of_range")
 	}
 	uniqueCount, ok := safeInt32FromInt64(uniqueCartridges)
 	if !ok {
-		return nil, status.Error(codes.OutOfRange, "количество уникальных картриджей превышает допустимый диапазон")
+		return nil, status.Error(codes.OutOfRange, "error.out_of_range")
 	}
 
 	return &proto.RefillsStatsResponse{
@@ -758,42 +758,42 @@ func (s *AnalyticsServiceServer) GetGlobalStats(ctx context.Context, req *proto.
 	var totalRefillsAllTime int32
 
 	if err := s.db.WithContext(ctx).Model(&models.Cartridge{}).Count(&totalCartridges).Error; err != nil {
-		return nil, status.Error(codes.Internal, "error_stats_failed")
+		return nil, status.Error(codes.Internal, "error.stats_failed")
 	}
 	if err := s.db.WithContext(ctx).Model(&models.Cartridge{}).Where("status = ?", models.CartridgeStatusInUse).Count(&inUse).Error; err != nil {
-		return nil, status.Error(codes.Internal, "error_stats_failed")
+		return nil, status.Error(codes.Internal, "error.stats_failed")
 	}
 	if err := s.db.WithContext(ctx).Model(&models.Cartridge{}).Where("status = ?", models.CartridgeStatusRefilling).Count(&refilling).Error; err != nil {
-		return nil, status.Error(codes.Internal, "error_stats_failed")
+		return nil, status.Error(codes.Internal, "error.stats_failed")
 	}
 	if err := s.db.WithContext(ctx).Model(&models.Cartridge{}).Where("status = ?", models.CartridgeStatusRetired).Count(&retired).Error; err != nil {
-		return nil, status.Error(codes.Internal, "error_stats_failed")
+		return nil, status.Error(codes.Internal, "error.stats_failed")
 	}
 
 	var totalRefills int64
 	if err := s.db.WithContext(ctx).Model(&models.Cartridge{}).Select("COALESCE(SUM(total_refills), 0)").Scan(&totalRefills).Error; err != nil {
-		return nil, status.Error(codes.Internal, "error_stats_failed")
+		return nil, status.Error(codes.Internal, "error.stats_failed")
 	}
 	if totalRefills > int64(^uint32(0)>>1) || totalRefills < 0 {
-		return nil, status.Error(codes.OutOfRange, "error_out_of_range")
+		return nil, status.Error(codes.OutOfRange, "error.out_of_range")
 	}
 	totalRefillsAllTime = int32(totalRefills)
 
 	totalCartridges32, ok := safeInt32FromInt64(totalCartridges)
 	if !ok {
-		return nil, status.Error(codes.OutOfRange, "error_out_of_range")
+		return nil, status.Error(codes.OutOfRange, "error.out_of_range")
 	}
 	inUse32, ok := safeInt32FromInt64(inUse)
 	if !ok {
-		return nil, status.Error(codes.OutOfRange, "error_out_of_range")
+		return nil, status.Error(codes.OutOfRange, "error.out_of_range")
 	}
 	refilling32, ok := safeInt32FromInt64(refilling)
 	if !ok {
-		return nil, status.Error(codes.OutOfRange, "error_out_of_range")
+		return nil, status.Error(codes.OutOfRange, "error.out_of_range")
 	}
 	retired32, ok := safeInt32FromInt64(retired)
 	if !ok {
-		return nil, status.Error(codes.OutOfRange, "error_out_of_range")
+		return nil, status.Error(codes.OutOfRange, "error.out_of_range")
 	}
 
 	return &proto.GlobalStatsResponse{
@@ -824,7 +824,7 @@ func (s *AnalyticsServiceServer) ExportRefillsStats(ctx context.Context, req *pr
 		Find(&transactions)
 
 	if query.Error != nil {
-		return nil, status.Error(codes.Internal, "error_export_failed")
+		return nil, status.Error(codes.Internal, "error.export_failed")
 	}
 
 	// Агрегируем данные по картриджам
@@ -846,7 +846,7 @@ func (s *AnalyticsServiceServer) ExportRefillsStats(ctx context.Context, req *pr
 	}
 	var cartridges []models.Cartridge
 	if err := s.db.WithContext(ctx).Where("id IN ?", ids).Find(&cartridges).Error; err != nil {
-		return nil, status.Error(codes.Internal, "error_internal")
+		return nil, status.Error(codes.Internal, "error.internal")
 	}
 	cartridgeByID := make(map[string]models.Cartridge, len(cartridges))
 	for _, cartridge := range cartridges {
@@ -1021,7 +1021,7 @@ func (s *OperationServiceServer) ExportCartridgeHistory(ctx context.Context, req
 	result := s.db.WithContext(ctx).Where("cartridge_id = ?", req.CartridgeId).Order("timestamp ASC").Find(&transactions)
 
 	if result.Error != nil {
-		return nil, status.Error(codes.Internal, "error_history_failed")
+		return nil, status.Error(codes.Internal, "error.history_failed")
 	}
 
 	// Генерируем контент
@@ -1157,7 +1157,7 @@ func (s *ModelServiceServer) ListModels(ctx context.Context, req *proto.ListMode
 
 	totalCount, ok := safeInt32FromInt64(total)
 	if !ok {
-		return nil, status.Error(codes.OutOfRange, "общее количество моделей превышает допустимый диапазон")
+		return nil, status.Error(codes.OutOfRange, "error.out_of_range")
 	}
 
 	return &proto.ListModelsResponse{

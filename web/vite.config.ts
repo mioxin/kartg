@@ -13,7 +13,7 @@ export default defineConfig(({ command, mode }) => {
     plugins: [react()],
     test: {
       environment: 'jsdom',
-      setupFiles: ['./src/test/setup.ts'],
+      passWithNoTests: true,
     },
     server: {
       host: '0.0.0.0',

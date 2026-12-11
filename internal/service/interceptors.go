@@ -85,7 +85,7 @@ func AuthInterceptor(jwtSecret []byte, db *gorm.DB) grpc.UnaryServerInterceptor 
 		// Получаем metadata
 		md, ok := metadata.FromIncomingContext(ctx)
 		if !ok {
-			return nil, status.Error(codes.Unauthenticated, "auth_metadata_missing")
+			return nil, status.Error(codes.Unauthenticated, "auth.metadata_missing")
 		}
 
 		// Извлекаем локаль из metadata и сохраняем в контекст gRPC
@@ -101,32 +101,32 @@ func AuthInterceptor(jwtSecret []byte, db *gorm.DB) grpc.UnaryServerInterceptor 
 			// Попробуем lowercase
 			tokenValues = md.Get("Authorization")
 			if len(tokenValues) == 0 {
-				return nil, status.Error(codes.Unauthenticated, "auth_token_missing")
+				return nil, status.Error(codes.Unauthenticated, "auth.token_missing")
 			}
 		}
 
 		tokenString := strings.TrimPrefix(tokenValues[0], "Bearer ")
 		if tokenString == tokenValues[0] {
-			return nil, status.Error(codes.Unauthenticated, "auth_invalid_token_format")
+			return nil, status.Error(codes.Unauthenticated, "auth.invalid_token_format")
 		}
 
 		// Валидируем токен
 		claims, err := validateToken(tokenString, jwtSecret, db)
 		if err != nil {
-			return nil, status.Error(codes.Unauthenticated, "auth_invalid_token")
+			return nil, status.Error(codes.Unauthenticated, "auth.invalid_token")
 		}
 
 		// Добавляем user_id в контекст
 		userID, ok := claims["user_id"].(float64)
 		if !ok || math.Trunc(userID) != userID || userID < 1 || userID > float64(^uint(0)>>1) {
-			return nil, status.Error(codes.Unauthenticated, "auth_invalid_claims")
+			return nil, status.Error(codes.Unauthenticated, "auth.invalid_claims")
 		}
 		var user models.User
 		if err := db.WithContext(ctx).First(&user, uint(userID)).Error; err != nil || user.Disabled {
-			return nil, status.Error(codes.Unauthenticated, "auth_account_unavailable")
+			return nil, status.Error(codes.Unauthenticated, "auth.account_unavailable")
 		}
 		if user.PasswordChangeRequired && info.FullMethod != "/kartg.api.AuthService/ChangePassword" && info.FullMethod != "/kartg.api.AuthService/Logout" && info.FullMethod != "/kartg.api.AuthService/GetCurrentUser" {
-			return nil, status.Error(codes.FailedPrecondition, "auth_password_change_required")
+			return nil, status.Error(codes.FailedPrecondition, "auth.password_change_required")
 		}
 
 		// Сохраняем авторизационные claims в контексте.
@@ -135,10 +135,10 @@ func AuthInterceptor(jwtSecret []byte, db *gorm.DB) grpc.UnaryServerInterceptor 
 		ctx = context.WithValue(ctx, roleKey, role)
 
 		if adminMethods[info.FullMethod] && role != "admin" {
-			return nil, status.Error(codes.PermissionDenied, "auth_permission_denied_admin")
+			return nil, status.Error(codes.PermissionDenied, "auth.permission_denied_admin")
 		}
 		if role == models.RoleAnalyst && !analystAllowedMethods[info.FullMethod] {
-			return nil, status.Error(codes.PermissionDenied, "auth_permission_denied_analyst")
+			return nil, status.Error(codes.PermissionDenied, "auth.permission_denied_analyst")
 		}
 
 		return handler(ctx, req)
@@ -149,7 +149,7 @@ func AuthInterceptor(jwtSecret []byte, db *gorm.DB) grpc.UnaryServerInterceptor 
 func validateToken(tokenString string, jwtSecret []byte, db *gorm.DB) (jwt.MapClaims, error) {
 	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
 		if token.Method != jwt.SigningMethodHS256 {
-			return nil, status.Error(codes.Unauthenticated, "auth_invalid_token")
+			return nil, status.Error(codes.Unauthenticated, "auth.invalid_token")
 		}
 		return jwtSecret, nil
 	})
@@ -161,24 +161,24 @@ func validateToken(tokenString string, jwtSecret []byte, db *gorm.DB) (jwt.MapCl
 	if claims, ok := token.Claims.(jwt.MapClaims); ok && token.Valid {
 		userID, ok := claims["user_id"].(float64)
 		if !ok || math.Trunc(userID) != userID || userID < 1 || userID > float64(^uint(0)>>1) {
-			return nil, status.Errorf(codes.Unauthenticated, "auth_invalid_claims")
+			return nil, status.Errorf(codes.Unauthenticated, "auth.invalid_claims")
 		}
 		var user models.User
 		if err := db.WithContext(context.Background()).First(&user, uint(userID)).Error; err != nil {
-			return nil, status.Errorf(codes.Unauthenticated, "auth_account_unavailable")
+			return nil, status.Errorf(codes.Unauthenticated, "auth.account_unavailable")
 		}
 		tokenVersion, ok := claims["password_version"].(float64)
 		if !ok || tokenVersion != float64(user.PasswordVersion) {
-			return nil, status.Errorf(codes.Unauthenticated, "auth_token_revoked")
+			return nil, status.Errorf(codes.Unauthenticated, "auth.token_revoked")
 		}
 		tokenRole, ok := claims["role"].(string)
 		if !ok || tokenRole != user.Role {
-			return nil, status.Errorf(codes.Unauthenticated, "auth_role_changed")
+			return nil, status.Errorf(codes.Unauthenticated, "auth.role_changed")
 		}
 		return claims, nil
 	}
 
-	return nil, status.Errorf(codes.Unauthenticated, "auth_invalid_token")
+	return nil, status.Errorf(codes.Unauthenticated, "auth.invalid_token")
 }
 
 // RecoveryInterceptor восстанавливает сервер после panic
@@ -190,7 +190,7 @@ func RecoveryInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInf
 				"panic", r,
 				"stack", string(debug.Stack()),
 			)
-			err = status.Error(codes.Internal, "error_internal_server")
+			err = status.Error(codes.Internal, "error.internal")
 		}
 	}()
 
