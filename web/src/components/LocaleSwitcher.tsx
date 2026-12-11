@@ -17,7 +17,7 @@ export const LocaleSwitcher: React.FC = () => {
       value=""
       onChange={(e) => setAppLocale(e.target.value)}
       aria-label={t('nav.languageLabel')}
-      className="w-[3ch] min-w-[3ch] max-w-[3ch] border border-gray-300 rounded-md bg-white px-2 py-1 text-xs font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+      className="min-w-[7ch] border border-gray-300 rounded-md bg-white px-2 py-1 text-xs font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
     >
       <option value="" disabled hidden>{currentLocale.toUpperCase()}</option>
       {SUPPORTED_LOCALES.map((locale) => (
