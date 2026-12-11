@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/mioxin/kartg/api/proto"
+	"github.com/mioxin/kartg/internal/i18n"
 	"github.com/mioxin/kartg/internal/models"
 	"gorm.io/gorm"
 )
@@ -85,14 +86,14 @@ func (r *GORMRepository) Register(id, model string) (*models.Cartridge, error) {
 		})
 
 		if result.Error != nil {
-			return fmt.Errorf("ошибка при регистрации: %w", result.Error)
+			return fmt.Errorf("error_registration_failed: %w", result.Error)
 		}
 
 		// Если картридж уже существовал и модель отличается - обновляем
 		if result.RowsAffected == 0 && cartridge.Model != model && model != "" {
 			slog.Info("Обновление модели картриджа", "id", id, "old_model", cartridge.Model, "new_model", model)
 			if err := tx.Model(&cartridge).Update("model", model).Error; err != nil {
-				return fmt.Errorf("ошибка при обновлении модели картриджа: %w", err)
+				return fmt.Errorf("error_model_update_failed: %w", err)
 			}
 			cartridge.Model = model
 		}
@@ -104,7 +105,7 @@ func (r *GORMRepository) Register(id, model string) (*models.Cartridge, error) {
 
 			modelResult := tx.Where("name = ?", model).First(&cartridgeModel)
 			if modelResult.Error != nil && !errors.Is(modelResult.Error, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("ошибка при поиске модели: %w", modelResult.Error)
+				return fmt.Errorf("error_model_lookup_failed: %w", modelResult.Error)
 			}
 
 			if errors.Is(modelResult.Error, gorm.ErrRecordNotFound) {
@@ -116,7 +117,7 @@ func (r *GORMRepository) Register(id, model string) (*models.Cartridge, error) {
 					CreatedAt:  now,
 				}
 				if err := tx.Create(&cartridgeModel).Error; err != nil {
-					return fmt.Errorf("ошибка при создании модели: %w", err)
+					return fmt.Errorf("error_model_creation_failed: %w", err)
 				}
 				slog.Info("Создана новая модель в справочнике", "name", model)
 			} else {
@@ -125,8 +126,8 @@ func (r *GORMRepository) Register(id, model string) (*models.Cartridge, error) {
 					"usage_count":  gorm.Expr("usage_count + 1"),
 					"last_used_at": now,
 				}).Error; err != nil {
-					return fmt.Errorf("ошибка при обновлении модели: %w", err)
-				}
+				return fmt.Errorf("error_model_update_failed: %w", err)
+			}
 			}
 		}
 
@@ -142,7 +143,7 @@ func (r *GORMRepository) Register(id, model string) (*models.Cartridge, error) {
 	})
 
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при регистрации: %v", err)
+		return nil, status.Error(codes.Internal, "error_registration_failed")
 	}
 
 	return &cartridge, nil
@@ -222,9 +223,9 @@ func getCartridgeByID(tx *gorm.DB, id string) (*models.Cartridge, error) {
 	var cartridge models.Cartridge
 	if err := tx.First(&cartridge, "id = ?", id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
-			return nil, status.Errorf(codes.NotFound, "картридж не найден: %s", id)
+			return nil, status.Error(codes.NotFound, "cartridge_not_found")
 		}
-		return nil, status.Errorf(codes.Internal, "ошибка: %v", err)
+		return nil, status.Error(codes.Internal, "error_internal")
 	}
 	return &cartridge, nil
 }
@@ -351,7 +352,7 @@ func (s *CartridgeServiceServer) ListCartridges(ctx context.Context, req *proto.
 
 	cartridges, total, err := s.repo.ListWithStatus(req.Search, cartridgeStatus, req.Page, req.PageSize)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при получении списка: %v", err)
+		return nil, status.Error(codes.Internal, "error_internal")
 	}
 
 	protoCartridges := make([]*proto.Cartridge, len(cartridges))
@@ -361,7 +362,7 @@ func (s *CartridgeServiceServer) ListCartridges(ctx context.Context, req *proto.
 
 	totalCount, ok := safeInt32FromInt64(total)
 	if !ok {
-		return nil, status.Error(codes.OutOfRange, "общее количество картриджей превышает допустимый диапазон")
+		return nil, status.Error(codes.OutOfRange, "error_out_of_range")
 	}
 
 	return &proto.ListCartridgesResponse{
@@ -442,7 +443,7 @@ func (s *OperationServiceServer) SendToRefill(ctx context.Context, req *proto.Se
 
 	// Валидация комментария
 	if len(req.Comment) > 500 {
-		return nil, status.Errorf(codes.InvalidArgument, "комментарий слишком длинный (максимум 500 символов)")
+		return nil, status.Error(codes.InvalidArgument, "error_comment_too_long")
 	}
 
 	cartridge, err := getCartridgeByID(s.db, req.CartridgeId)
@@ -452,7 +453,7 @@ func (s *OperationServiceServer) SendToRefill(ctx context.Context, req *proto.Se
 
 	// Проверяем валидность перехода
 	if err := cartridge.CanSendToRefill(); err != nil {
-		return nil, status.Errorf(codes.FailedPrecondition, "%s", err.Error())
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 
 	// Compare-and-set keeps simultaneous send requests from both succeeding.
@@ -464,7 +465,7 @@ func (s *OperationServiceServer) SendToRefill(ctx context.Context, req *proto.Se
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
-			return status.Error(codes.FailedPrecondition, "картридж уже изменил состояние")
+			return status.Error(codes.FailedPrecondition, "error_state_changed")
 		}
 
 		// Создаем транзакцию операции
@@ -482,7 +483,7 @@ func (s *OperationServiceServer) SendToRefill(ctx context.Context, req *proto.Se
 		if grpcStatus, ok := status.FromError(err); ok && grpcStatus.Code() == codes.FailedPrecondition {
 			return nil, err
 		}
-		return nil, status.Errorf(codes.Internal, "ошибка при отправке: %v", err)
+		return nil, status.Error(codes.Internal, "error_send_failed")
 	}
 
 	cartridge.Status = models.CartridgeStatusRefilling
@@ -500,7 +501,7 @@ func (s *OperationServiceServer) ReceiveFromRefill(ctx context.Context, req *pro
 
 	// Валидация комментария
 	if len(req.Comment) > 500 {
-		return nil, status.Errorf(codes.InvalidArgument, "комментарий слишком длинный (максимум 500 символов)")
+		return nil, status.Error(codes.InvalidArgument, "error_comment_too_long")
 	}
 
 	cartridge, err := getCartridgeByID(s.db, req.CartridgeId)
@@ -510,7 +511,7 @@ func (s *OperationServiceServer) ReceiveFromRefill(ctx context.Context, req *pro
 
 	// Проверяем валидность перехода
 	if err := cartridge.CanReceiveFromRefill(); err != nil {
-		return nil, status.Errorf(codes.FailedPrecondition, "%s", err.Error())
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 
 	// Транзакция БД
@@ -536,13 +537,13 @@ func (s *OperationServiceServer) ReceiveFromRefill(ctx context.Context, req *pro
 	})
 
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при приеме: %v", err)
+		return nil, status.Error(codes.Internal, "error_receive_failed")
 	}
 
 	// Перечитываем картридж для получения актуального счетчика
 	var updatedCartridge models.Cartridge
 	if err := s.db.WithContext(ctx).First(&updatedCartridge, "id = ?", req.CartridgeId).Error; err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при получении обновленного картриджа: %v", err)
+		return nil, status.Error(codes.Internal, "error_internal")
 	}
 	return toProtoCartridge(&updatedCartridge), nil
 }
@@ -558,7 +559,7 @@ func (s *OperationServiceServer) RetireCartridge(ctx context.Context, req *proto
 
 	// Валидация комментария
 	if len(req.Comment) > 500 {
-		return nil, status.Errorf(codes.InvalidArgument, "комментарий слишком длинный (максимум 500 символов)")
+		return nil, status.Error(codes.InvalidArgument, "error_comment_too_long")
 	}
 
 	cartridge, err := getCartridgeByID(s.db, req.CartridgeId)
@@ -568,7 +569,7 @@ func (s *OperationServiceServer) RetireCartridge(ctx context.Context, req *proto
 
 	// Проверяем валидность перехода
 	if err := cartridge.CanRetire(); err != nil {
-		return nil, status.Errorf(codes.FailedPrecondition, "%s", err.Error())
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 
 	now := time.Now()
@@ -596,7 +597,7 @@ func (s *OperationServiceServer) RetireCartridge(ctx context.Context, req *proto
 	})
 
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при утилизации: %v", err)
+		return nil, status.Error(codes.Internal, "error_retire_failed")
 	}
 
 	cartridge.Status = models.CartridgeStatusRetired
@@ -610,7 +611,7 @@ func (s *OperationServiceServer) GetCartridgeHistory(ctx context.Context, req *p
 	result := s.db.WithContext(ctx).Where("cartridge_id = ?", req.CartridgeId).Order("timestamp DESC").Find(&transactions)
 
 	if result.Error != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при получении истории: %v", result.Error)
+		return nil, status.Error(codes.Internal, "error_history_failed")
 	}
 
 	protoTransactions := make([]*proto.Transaction, len(transactions))
@@ -631,10 +632,10 @@ func (s *OperationServiceServer) GenerateAct(ctx context.Context, req *proto.Gen
 	if len(req.CartridgeIds) == 0 {
 		// Генерируем акт для всех картриджей, которые сейчас находятся на заправке
 		if err := s.db.WithContext(ctx).Where("status = ?", models.CartridgeStatusRefilling).Find(&cartridges).Error; err != nil {
-			return nil, status.Errorf(codes.Internal, "ошибка при получении картриджей: %v", err)
+			return nil, status.Error(codes.Internal, "error_internal")
 		}
 		if len(cartridges) == 0 {
-			return nil, status.Errorf(codes.NotFound, "нет картриджей на заправке для генерации акта")
+			return nil, status.Error(codes.NotFound, "error_act_not_found")
 		}
 		ids = make([]string, len(cartridges))
 		for i, c := range cartridges {
@@ -643,10 +644,10 @@ func (s *OperationServiceServer) GenerateAct(ctx context.Context, req *proto.Gen
 	} else {
 		ids = req.CartridgeIds
 		if err := s.db.WithContext(ctx).Where("id IN ?", ids).Find(&cartridges).Error; err != nil {
-			return nil, status.Errorf(codes.Internal, "ошибка при получении картриджей: %v", err)
+			return nil, status.Error(codes.Internal, "error_internal")
 		}
 		if len(cartridges) != len(ids) {
-			return nil, status.Errorf(codes.NotFound, "не все картриджи найдены")
+			return nil, status.Error(codes.NotFound, "error_act_not_all_found")
 		}
 	}
 
@@ -656,12 +657,13 @@ func (s *OperationServiceServer) GenerateAct(ctx context.Context, req *proto.Gen
 	if err := s.db.WithContext(ctx).Where("cartridge_id IN ? AND type = ?", ids, models.OperationTypeSendToRefill).
 		Order("timestamp DESC").First(&latestSend).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, status.Errorf(codes.NotFound, "нет записей отправки на заправку для выбранных картриджей")
+			return nil, status.Error(codes.NotFound, "error_act_no_send_records")
 		}
-		return nil, status.Errorf(codes.Internal, "ошибка при получении даты отправки: %v", err)
+		return nil, status.Error(codes.Internal, "error_act_date_failed")
 	}
 
-	content := generateActHTML(cartridges, latestSend.Timestamp.Format("02.01.2006"), s.customer, s.supplier)
+	lang := i18n.GetLanguageFromContext(ctx)
+	content := generateActHTML(cartridges, latestSend.Timestamp.Format("02.01.2006"), s.customer, s.supplier, lang)
 
 	return &wrapperspb.BytesValue{Value: []byte(content)}, nil
 }
@@ -717,7 +719,7 @@ func (s *AnalyticsServiceServer) GetRefillsStats(ctx context.Context, req *proto
 		Where("type = ? AND timestamp BETWEEN ? AND ?",
 			models.OperationTypeReceiveFromRefill, startTime, endTime)
 	if err := countQuery.Count(&count).Error; err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при подсчете заправок: %v", err)
+		return nil, status.Error(codes.Internal, "error_stats_failed")
 	}
 
 	// Считаем уникальные картриджи
@@ -726,7 +728,7 @@ func (s *AnalyticsServiceServer) GetRefillsStats(ctx context.Context, req *proto
 		Where("type = ? AND timestamp BETWEEN ? AND ?",
 			models.OperationTypeReceiveFromRefill, startTime, endTime)
 	if err := distinctQuery.Count(&uniqueCartridges).Error; err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при подсчете уникальных картриджей: %v", err)
+		return nil, status.Error(codes.Internal, "error_stats_failed")
 	}
 
 	slog.Info("Получение статистики заправок",
@@ -756,42 +758,42 @@ func (s *AnalyticsServiceServer) GetGlobalStats(ctx context.Context, req *proto.
 	var totalRefillsAllTime int32
 
 	if err := s.db.WithContext(ctx).Model(&models.Cartridge{}).Count(&totalCartridges).Error; err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при подсчете картриджей: %v", err)
+		return nil, status.Error(codes.Internal, "error_stats_failed")
 	}
 	if err := s.db.WithContext(ctx).Model(&models.Cartridge{}).Where("status = ?", models.CartridgeStatusInUse).Count(&inUse).Error; err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при подсчете картриджей в работе: %v", err)
+		return nil, status.Error(codes.Internal, "error_stats_failed")
 	}
 	if err := s.db.WithContext(ctx).Model(&models.Cartridge{}).Where("status = ?", models.CartridgeStatusRefilling).Count(&refilling).Error; err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при подсчете картриджей на заправке: %v", err)
+		return nil, status.Error(codes.Internal, "error_stats_failed")
 	}
 	if err := s.db.WithContext(ctx).Model(&models.Cartridge{}).Where("status = ?", models.CartridgeStatusRetired).Count(&retired).Error; err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при подсчете утилизированных картриджей: %v", err)
+		return nil, status.Error(codes.Internal, "error_stats_failed")
 	}
 
 	var totalRefills int64
 	if err := s.db.WithContext(ctx).Model(&models.Cartridge{}).Select("COALESCE(SUM(total_refills), 0)").Scan(&totalRefills).Error; err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при суммировании заправок: %v", err)
+		return nil, status.Error(codes.Internal, "error_stats_failed")
 	}
 	if totalRefills > int64(^uint32(0)>>1) || totalRefills < 0 {
-		return nil, status.Error(codes.OutOfRange, "суммарное количество заправок превышает допустимый диапазон")
+		return nil, status.Error(codes.OutOfRange, "error_out_of_range")
 	}
 	totalRefillsAllTime = int32(totalRefills)
 
 	totalCartridges32, ok := safeInt32FromInt64(totalCartridges)
 	if !ok {
-		return nil, status.Error(codes.OutOfRange, "общее количество картриджей превышает допустимый диапазон")
+		return nil, status.Error(codes.OutOfRange, "error_out_of_range")
 	}
 	inUse32, ok := safeInt32FromInt64(inUse)
 	if !ok {
-		return nil, status.Error(codes.OutOfRange, "количество картриджей в работе превышает допустимый диапазон")
+		return nil, status.Error(codes.OutOfRange, "error_out_of_range")
 	}
 	refilling32, ok := safeInt32FromInt64(refilling)
 	if !ok {
-		return nil, status.Error(codes.OutOfRange, "количество картриджей на заправке превышает допустимый диапазон")
+		return nil, status.Error(codes.OutOfRange, "error_out_of_range")
 	}
 	retired32, ok := safeInt32FromInt64(retired)
 	if !ok {
-		return nil, status.Error(codes.OutOfRange, "количество утилизированных картриджей превышает допустимый диапазон")
+		return nil, status.Error(codes.OutOfRange, "error_out_of_range")
 	}
 
 	return &proto.GlobalStatsResponse{
@@ -822,7 +824,7 @@ func (s *AnalyticsServiceServer) ExportRefillsStats(ctx context.Context, req *pr
 		Find(&transactions)
 
 	if query.Error != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при получении данных: %v", query.Error)
+		return nil, status.Error(codes.Internal, "error_export_failed")
 	}
 
 	// Агрегируем данные по картриджам
@@ -844,7 +846,7 @@ func (s *AnalyticsServiceServer) ExportRefillsStats(ctx context.Context, req *pr
 	}
 	var cartridges []models.Cartridge
 	if err := s.db.WithContext(ctx).Where("id IN ?", ids).Find(&cartridges).Error; err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при получении картриджей: %v", err)
+		return nil, status.Error(codes.Internal, "error_internal")
 	}
 	cartridgeByID := make(map[string]models.Cartridge, len(cartridges))
 	for _, cartridge := range cartridges {
@@ -866,25 +868,29 @@ func (s *AnalyticsServiceServer) ExportRefillsStats(ctx context.Context, req *pr
 	// Генерируем контент в зависимости от формата
 	var content []byte
 	if format == "csv" {
-		content = s.exportRefillsCSV(transactions, statsSlice, startTime, endTime)
+		content = s.exportRefillsCSV(ctx, transactions, statsSlice, startTime, endTime)
 	} else {
-		content = s.exportRefillsTXT(transactions, statsSlice, startTime, endTime)
+		content = s.exportRefillsTXT(ctx, transactions, statsSlice, startTime, endTime)
 	}
 
 	return &wrapperspb.BytesValue{Value: content}, nil
 }
 
 // exportRefillsCSV экспортирует данные в CSV формате
-func (s *AnalyticsServiceServer) exportRefillsCSV(_ []models.Transaction, statsSlice []CartridgeStats, startTime, endTime time.Time) []byte {
+func (s *AnalyticsServiceServer) exportRefillsCSV(ctx context.Context, _ []models.Transaction, statsSlice []CartridgeStats, startTime, endTime time.Time) []byte {
 	var buf bytes.Buffer
 	writer := csv.NewWriter(&buf)
 	writer.Comma = ';' // Используем точку с запятой для совместимости с Excel
 
+	period := i18n.T(ctx, "export.header.period", nil)
+	status := i18n.T(ctx, "export.header.status", nil)
+	noData := i18n.T(ctx, "export.header.no_data", nil)
+
 	if len(statsSlice) == 0 {
-		if err := writeCSVHeader(writer, []string{"Период", "Статус"}); err != nil {
+		if err := writeCSVHeader(writer, []string{period, status}); err != nil {
 			return []byte{}
 		}
-		if err := writeCSVRow(writer, []string{fmt.Sprintf("за период %s - %s", startTime.Format("2006-01-02"), endTime.Format("2006-01-02")), "данных нет"}); err != nil {
+		if err := writeCSVRow(writer, []string{fmt.Sprintf("за период %s - %s", startTime.Format("2006-01-02"), endTime.Format("2006-01-02")), noData}); err != nil {
 			return []byte{}
 		}
 		writer.Flush()
@@ -892,7 +898,15 @@ func (s *AnalyticsServiceServer) exportRefillsCSV(_ []models.Transaction, statsS
 	}
 
 	// === Таблица: Статистика по картриджам ===
-	if err := writeCSVHeader(writer, []string{"№ п/п", "ID картриджа", "Тип картриджа", "Заправок за период", "Заправок с начала регистрации", "Утилизирован"}); err != nil {
+	no := i18n.T(ctx, "export.header.no", nil)
+	cartridgeID := i18n.T(ctx, "export.header.cartridge_id", nil)
+	model := i18n.T(ctx, "export.header.model", nil)
+	refillsPeriod := i18n.T(ctx, "export.header.refills_period", nil)
+	refillsTotal := i18n.T(ctx, "export.header.refills_total", nil)
+	retired := i18n.T(ctx, "export.header.retired", nil)
+	total := i18n.T(ctx, "export.header.total", nil)
+
+	if err := writeCSVHeader(writer, []string{no, cartridgeID, model, refillsPeriod, refillsTotal, retired}); err != nil {
 		return []byte{}
 	}
 
@@ -900,7 +914,7 @@ func (s *AnalyticsServiceServer) exportRefillsCSV(_ []models.Transaction, statsS
 	for i, stats := range statsSlice {
 		retiredValue := ""
 		if stats.Retired {
-			retiredValue = "Да"
+			retiredValue = i18n.T(ctx, "export.header.yes", nil)
 			retiredCount++
 		}
 
@@ -916,7 +930,7 @@ func (s *AnalyticsServiceServer) exportRefillsCSV(_ []models.Transaction, statsS
 		}
 	}
 
-	if err := writeCSVRow(writer, []string{"", "", "Итого", "", "", fmt.Sprintf("%d", retiredCount)}); err != nil {
+	if err := writeCSVRow(writer, []string{"", "", total, "", "", fmt.Sprintf("%d", retiredCount)}); err != nil {
 		return []byte{}
 	}
 
@@ -925,13 +939,17 @@ func (s *AnalyticsServiceServer) exportRefillsCSV(_ []models.Transaction, statsS
 }
 
 // exportRefillsTXT экспортирует данные в текстовом формате
-func (s *AnalyticsServiceServer) exportRefillsTXT(transactions []models.Transaction, statsSlice []CartridgeStats, startTime, endTime time.Time) []byte {
+func (s *AnalyticsServiceServer) exportRefillsTXT(ctx context.Context, transactions []models.Transaction, statsSlice []CartridgeStats, startTime, endTime time.Time) []byte {
 	var buf bytes.Buffer
 
-	writeTXTHeader(&buf, "Отчет по заправкам картриджей", "==============================")
+	title := i18n.T(ctx, "export.refills.success", nil)
+	writeTXTHeader(&buf, title, "==============================")
 
+	noData := i18n.T(ctx, "export.header.no_data", nil)
 	if len(statsSlice) == 0 {
-		fmt.Fprintf(&buf, "за период %s - %s данных нет\n\n", startTime.Format("2006-01-02"), endTime.Format("2006-01-02"))
+		periodStart := startTime.Format("2006-01-02")
+		periodEnd := endTime.Format("2006-01-02")
+		fmt.Fprintf(&buf, "%s - %s %s\n\n", periodStart, periodEnd, noData)
 		return buf.Bytes()
 	}
 
@@ -944,7 +962,14 @@ func (s *AnalyticsServiceServer) exportRefillsTXT(transactions []models.Transact
 	buf.WriteString("\n")
 
 	// === Таблица: Статистика по картриджам ===
-	fmt.Fprintf(&buf, "%-6s %-25s %-20s %-20s %-15s %s\n", "№ п/п", "ID картриджа", "Тип картриджа", "Заправок за период", "Заправок всего", "Утилизирован")
+	no := i18n.T(ctx, "export.header.no", nil)
+	cartridgeID := i18n.T(ctx, "export.header.cartridge_id", nil)
+	model := i18n.T(ctx, "export.header.model", nil)
+	refillsPeriod := i18n.T(ctx, "export.header.refills_period", nil)
+	refillsTotal := i18n.T(ctx, "export.header.refills_total", nil)
+	retired := i18n.T(ctx, "export.header.retired", nil)
+
+	fmt.Fprintf(&buf, "%-6s %-25s %-20s %-20s %-15s %s\n", no, cartridgeID, model, refillsPeriod, refillsTotal, retired)
 	buf.WriteString(strings.Repeat("-", 110))
 	buf.WriteByte('\n')
 
@@ -955,7 +980,7 @@ func (s *AnalyticsServiceServer) exportRefillsTXT(transactions []models.Transact
 	for i, stats := range statsSlice {
 		retiredValue := ""
 		if stats.Retired {
-			retiredValue = "Да"
+			retiredValue = i18n.T(ctx, "export.header.yes", nil)
 			retiredCount++
 		}
 
@@ -972,7 +997,12 @@ func (s *AnalyticsServiceServer) exportRefillsTXT(transactions []models.Transact
 
 	buf.WriteString(strings.Repeat("-", 110))
 	buf.WriteByte('\n')
-	writeTXTFooter(&buf, "==============================", fmt.Sprintf("Итого картриджей: %d, заправок за период: %d, всего заправок: %d, утилизировано: %d", len(statsSlice), totalPeriod, totalAll, retiredCount))
+	totalLabel := i18n.T(ctx, "export.header.total", nil)
+	writeTXTFooter(&buf, "==============================", fmt.Sprintf("%s: %d, %s: %d, %s: %d, %s: %d",
+		totalLabel, len(statsSlice),
+		i18n.T(ctx, "export.header.refills_period", nil), totalPeriod,
+		i18n.T(ctx, "export.header.refills_total", nil), totalAll,
+		i18n.T(ctx, "export.header.retired", nil), retiredCount))
 
 	return buf.Bytes()
 }
@@ -991,27 +1021,32 @@ func (s *OperationServiceServer) ExportCartridgeHistory(ctx context.Context, req
 	result := s.db.WithContext(ctx).Where("cartridge_id = ?", req.CartridgeId).Order("timestamp ASC").Find(&transactions)
 
 	if result.Error != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при получении истории: %v", result.Error)
+		return nil, status.Error(codes.Internal, "error_history_failed")
 	}
 
 	// Генерируем контент
 	var content []byte
 	if format == "csv" {
-		content = s.exportHistoryCSV(transactions)
+		content = s.exportHistoryCSV(ctx, transactions)
 	} else {
-		content = s.exportHistoryTXT(transactions, req.CartridgeId)
+		content = s.exportHistoryTXT(ctx, transactions, req.CartridgeId)
 	}
 
 	return &wrapperspb.BytesValue{Value: content}, nil
 }
 
 // exportHistoryCSV экспортирует историю в CSV формате
-func (s *OperationServiceServer) exportHistoryCSV(transactions []models.Transaction) []byte {
+func (s *OperationServiceServer) exportHistoryCSV(ctx context.Context, transactions []models.Transaction) []byte {
 	var buf bytes.Buffer
 	writer := csv.NewWriter(&buf)
 	writer.Comma = ';'
 
-	if err := writeCSVHeader(writer, []string{"ID транзакции", "Тип операции", "Дата", "Комментарий"}); err != nil {
+	txID := i18n.T(ctx, "export.history.transaction_id", nil)
+	opType := i18n.T(ctx, "export.history.operation_type", nil)
+	date := i18n.T(ctx, "export.history.date", nil)
+	comment := i18n.T(ctx, "export.history.comment", nil)
+
+	if err := writeCSVHeader(writer, []string{txID, opType, date, comment}); err != nil {
 		return []byte{}
 	}
 
@@ -1031,13 +1066,20 @@ func (s *OperationServiceServer) exportHistoryCSV(transactions []models.Transact
 }
 
 // exportHistoryTXT экспортирует историю в текстовом формате
-func (s *OperationServiceServer) exportHistoryTXT(transactions []models.Transaction, cartridgeID string) []byte {
+func (s *OperationServiceServer) exportHistoryTXT(ctx context.Context, transactions []models.Transaction, cartridgeID string) []byte {
 	var buf bytes.Buffer
 
-	writeTXTHeader(&buf, "История операций картриджа", "===========================")
-	fmt.Fprintf(&buf, "ID картриджа: %s\n\n", cartridgeID)
+	title := i18n.T(ctx, "export.history.title", nil)
+	writeTXTHeader(&buf, title, "===========================")
+	cartridgeIDLabel := i18n.T(ctx, "export.history.cartridge_id_label", nil)
+	fmt.Fprintf(&buf, "%s: %s\n\n", cartridgeIDLabel, cartridgeID)
 
-	writeTXTTableHeader(&buf, "%-40s %-25s %-25s %s\n", "ID транзакции", "Тип операции", "Дата", "Комментарий")
+	txID := i18n.T(ctx, "export.history.transaction_id", nil)
+	opType := i18n.T(ctx, "export.history.operation_type", nil)
+	date := i18n.T(ctx, "export.history.date", nil)
+	comment := i18n.T(ctx, "export.history.comment", nil)
+
+	writeTXTTableHeader(&buf, "%-40s %-25s %-25s %s\n", txID, opType, date, comment)
 	buf.WriteString(strings.Repeat("-", 110))
 	buf.WriteByte('\n')
 
@@ -1049,7 +1091,8 @@ func (s *OperationServiceServer) exportHistoryTXT(transactions []models.Transact
 		writeTXTTableRow(&buf, "%-40s %-25s %-25s %s\n", t.ID, string(t.Type), t.Timestamp.Format("2006-01-02 15:04:05"), comment)
 	}
 
-	writeTXTFooter(&buf, "===========================", fmt.Sprintf("Всего операций: %d", len(transactions)))
+	totalLabel := i18n.T(ctx, "export.header.total", nil)
+	writeTXTFooter(&buf, "===========================", fmt.Sprintf("%s: %d", totalLabel, len(transactions)))
 
 	return buf.Bytes()
 }

@@ -213,13 +213,13 @@ func (g *Gateway) handleExportRefills() func(http.ResponseWriter, *http.Request,
 
 		periodStart, err := parseDate(r.URL.Query().Get("period_start"))
 		if err != nil {
-			g.sendError(w, "Invalid period_start format", http.StatusBadRequest)
+			g.sendError(w, r, "error.invalid_request", http.StatusBadRequest)
 			return
 		}
 
 		periodEnd, err := parseDate(r.URL.Query().Get("period_end"))
 		if err != nil {
-			g.sendError(w, "Invalid period_end format", http.StatusBadRequest)
+			g.sendError(w, r, "error.invalid_request", http.StatusBadRequest)
 			return
 		}
 
@@ -249,7 +249,7 @@ func (g *Gateway) handleExportRefills() func(http.ResponseWriter, *http.Request,
 				"format", format,
 				"period_start", periodStart.Format("2006-01-02"),
 				"period_end", periodEnd.Format("2006-01-02"))
-			g.sendError(w, "export.error", http.StatusInternalServerError)
+			g.sendError(w, r, "export.error", http.StatusInternalServerError)
 			return
 		}
 
@@ -271,7 +271,7 @@ func (g *Gateway) handleExportCartridgeHistory() func(http.ResponseWriter, *http
 
 		cartridgeID := pathParams["cartridge_id"]
 		if cartridgeID == "" {
-			g.sendError(w, "cartridge_id is required", http.StatusBadRequest)
+			g.sendError(w, r, "error.invalid_request", http.StatusBadRequest)
 			return
 		}
 
@@ -290,7 +290,7 @@ func (g *Gateway) handleExportCartridgeHistory() func(http.ResponseWriter, *http
 				"error", err,
 				"cartridge_id", cartridgeID,
 				"format", format)
-			g.sendError(w, "export.error", http.StatusInternalServerError)
+			g.sendError(w, r, "export.error", http.StatusInternalServerError)
 			return
 		}
 
@@ -304,7 +304,7 @@ func (g *Gateway) handleExportCartridgeHistory() func(http.ResponseWriter, *http
 func (g *Gateway) handleGenerateAct() func(http.ResponseWriter, *http.Request, map[string]string) {
 	return func(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
 		if r.Method != http.MethodPost {
-			g.sendError(w, "method not allowed", http.StatusMethodNotAllowed)
+			g.sendError(w, r, "error.method_not_allowed", http.StatusMethodNotAllowed)
 			return
 		}
 
@@ -314,7 +314,7 @@ func (g *Gateway) handleGenerateAct() func(http.ResponseWriter, *http.Request, m
 		// Читаем тело запроса
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
-			g.sendError(w, "failed to read request body", http.StatusBadRequest)
+			g.sendError(w, r, "error.invalid_request", http.StatusBadRequest)
 			return
 		}
 		defer func() {
@@ -323,10 +323,9 @@ func (g *Gateway) handleGenerateAct() func(http.ResponseWriter, *http.Request, m
 			}
 		}()
 
-		// Парсим запрос
 		var req proto.GenerateActRequest
 		if err := json.Unmarshal(body, &req); err != nil {
-			g.sendError(w, "invalid request body", http.StatusBadRequest)
+			g.sendError(w, r, "error.invalid_request", http.StatusBadRequest)
 			return
 		}
 
@@ -337,13 +336,13 @@ func (g *Gateway) handleGenerateAct() func(http.ResponseWriter, *http.Request, m
 			st, _ := status.FromError(err)
 			switch st.Code() {
 			case codes.InvalidArgument:
-				g.sendError(w, st.Message(), http.StatusBadRequest)
+				g.sendError(w, r, st.Message(), http.StatusBadRequest)
 			case codes.NotFound:
-				g.sendError(w, st.Message(), http.StatusNotFound)
+				g.sendError(w, r, st.Message(), http.StatusNotFound)
 			case codes.FailedPrecondition:
-				g.sendError(w, st.Message(), http.StatusConflict)
+				g.sendError(w, r, st.Message(), http.StatusConflict)
 			default:
-				g.sendError(w, st.Message(), http.StatusInternalServerError)
+				g.sendError(w, r, st.Message(), http.StatusInternalServerError)
 			}
 			return
 		}
@@ -398,9 +397,10 @@ func (g *Gateway) sendFile(w http.ResponseWriter, data []byte, filename string, 
 }
 
 // sendError отправляет ошибку с локализацией
-func (g *Gateway) sendError(w http.ResponseWriter, message string, statusCode int) {
-	// Для простых ошибок используем plain text
-	http.Error(w, message, statusCode)
+func (g *Gateway) sendError(w http.ResponseWriter, r *http.Request, message string, statusCode int) {
+	// Для простых ошибок используем plain text с локализацией
+	translated := i18n.T(r.Context(), message, nil)
+	http.Error(w, translated, statusCode)
 }
 
 // withCORS добавляет ограниченные CORS-заголовки.
@@ -456,6 +456,13 @@ func requestMetadata(r *http.Request, trustedIngressPeers ...string) metadata.MD
 	pairs := make([]string, 0, 8)
 	if authHeader != "" {
 		pairs = append(pairs, "authorization", authHeader)
+	}
+	// Передаем локаль в gRPC metadata
+	if lang := r.Header.Get("Accept-Language"); lang != "" {
+		pairs = append(pairs, "accept-language", lang)
+	}
+	if lang := r.URL.Query().Get("lang"); lang != "" {
+		pairs = append(pairs, "lang", lang)
 	}
 	if ingressPeerTrusted(r.RemoteAddr, trustedIngressPeers) {
 		if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {

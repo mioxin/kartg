@@ -8,6 +8,7 @@ import (
 
 	"github.com/mioxin/kartg/api/proto"
 	"github.com/mioxin/kartg/internal/database"
+	"github.com/mioxin/kartg/internal/i18n"
 	"github.com/mioxin/kartg/internal/models"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -22,6 +23,10 @@ var (
 // setupTestDB создает изолированную тестовую базу данных и закрывает ее в cleanup.
 func setupTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
+
+	if err := i18n.InitLocalizer(); err != nil {
+		t.Fatalf("Не удалось инициализировать локализатор: %v", err)
+	}
 
 	db, err := database.New(database.Config{
 		DBPath:   ":memory:",
@@ -148,7 +153,7 @@ func TestOperationService_SendToRefill(t *testing.T) {
 			name:        "Повторная отправка (уже на заправке)",
 			id:          "CART-001",
 			wantErr:     true,
-			errContains: "уже находится на заправке",
+			errContains: "cartridge_already_refilling",
 		},
 		{
 			name:    "Отправка несуществующего картриджа",
@@ -316,7 +321,7 @@ func TestOperationService_RetireCartridge(t *testing.T) {
 			name:        "Повторная утилизация",
 			id:          "CART-003",
 			wantErr:     true,
-			errContains: "уже утилизирован",
+			errContains: "cartridge_already_retired",
 		},
 	}
 

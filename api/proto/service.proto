@@ -345,18 +345,24 @@ service AuthService {
   rpc ListUsers(ListUsersRequest) returns (ListUsersResponse) {
     option (google.api.http) = {get: "/api/v1/admin/users"};
   }
+
+  // Создать пользователя (только для администраторов)
   rpc CreateManagedUser(CreateManagedUserRequest) returns (CreateManagedUserResponse) {
     option (google.api.http) = {
       post: "/api/v1/admin/users"
       body: "*"
     };
   }
+
+  // Заблокировать пользователя (только для администраторов)
   rpc SetUserDisabled(SetUserDisabledRequest) returns (UserInfo) {
     option (google.api.http) = {
       patch: "/api/v1/admin/users/{id}/status"
       body: "*"
     };
   }
+
+  // Удалить пользователя (только для администраторов)
   rpc DeleteManagedUser(DeleteManagedUserRequest) returns (DeleteManagedUserResponse) {
     option (google.api.http) = {delete: "/api/v1/admin/users/{id}"};
   }

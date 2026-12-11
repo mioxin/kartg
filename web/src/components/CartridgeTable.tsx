@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useMemo } from 'react'
 import {
   createColumnHelper,
   flexRender,
@@ -7,15 +7,13 @@ import {
   SortingState,
   useReactTable,
 } from '@tanstack/react-table'
+import { useTranslation } from 'react-i18next'
 import { Cartridge } from '../api/api'
+import { CARTRIDGE_STATUS, getCartridgeStatusDisplay } from '../constants/cartridgeStatus'
+import { getCurrentLocale } from '../i18n'
+import { formatDate, formatNumber } from '../utils/format'
 
 const columnHelper = createColumnHelper<Cartridge>()
-
-const statusLabels: Record<string, { label: string; color: string }> = {
-  CARTRIDGE_STATUS_IN_USE: { label: 'В использовании', color: 'bg-green-100 text-green-800' },
-  CARTRIDGE_STATUS_REFILLING: { label: 'На заправке', color: 'bg-yellow-100 text-yellow-800' },
-  CARTRIDGE_STATUS_RETIRED: { label: 'Утилизирован', color: 'bg-red-100 text-red-800' },
-}
 
 interface CartridgeTableProps {
   cartridges: Cartridge[]
@@ -34,16 +32,18 @@ export const CartridgeTable: React.FC<CartridgeTableProps> = ({
   onRetire,
   onViewHistory,
 }) => {
+  const { t } = useTranslation()
+  const locale = getCurrentLocale()
   const [sorting, setSorting] = React.useState<SortingState>([])
 
-  const columns = [
+  const columns = useMemo(() => [
     columnHelper.accessor('id', {
       header: ({ column }) => (
         <button
           className="flex items-center space-x-1 hover:text-gray-700 font-medium"
           onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}
         >
-          <span>ID</span>
+          <span>{t('cartridges.colId')}</span>
           {column.getIsSorted() === 'asc' && <span>↑</span>}
           {column.getIsSorted() === 'desc' && <span>↓</span>}
         </button>
@@ -56,7 +56,7 @@ export const CartridgeTable: React.FC<CartridgeTableProps> = ({
           className="flex items-center space-x-1 hover:text-gray-700 font-medium"
           onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}
         >
-          <span>Модель</span>
+          <span>{t('cartridges.colModel')}</span>
           {column.getIsSorted() === 'asc' && <span>↑</span>}
           {column.getIsSorted() === 'desc' && <span>↓</span>}
         </button>
@@ -64,13 +64,12 @@ export const CartridgeTable: React.FC<CartridgeTableProps> = ({
       cell: info => info.getValue(),
     }),
     columnHelper.accessor('status', {
-      header: 'Статус',
+      header: t('cartridges.colStatus'),
       cell: info => {
-        const status = info.getValue()
-        const config = statusLabels[status] || { label: status, color: 'bg-gray-100 text-gray-800' }
+        const display = getCartridgeStatusDisplay(info.getValue(), t)
         return (
-          <span className={`px-2 py-1 text-xs font-medium rounded-full ${config.color}`}>
-            {config.label}
+          <span className={`px-2 py-1 text-xs font-medium rounded-full ${display.badgeClass}`}>
+            {display.label}
           </span>
         )
       },
@@ -81,12 +80,12 @@ export const CartridgeTable: React.FC<CartridgeTableProps> = ({
           className="flex items-center space-x-1 hover:text-gray-700 font-medium"
           onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}
         >
-          <span>Заправки</span>
+          <span>{t('cartridges.colRefills')}</span>
           {column.getIsSorted() === 'asc' && <span>↑</span>}
           {column.getIsSorted() === 'desc' && <span>↓</span>}
         </button>
       ),
-      cell: info => info.getValue(),
+      cell: info => formatNumber(info.getValue(), locale),
     }),
     columnHelper.accessor('createdAt', {
       header: ({ column }) => (
@@ -94,41 +93,38 @@ export const CartridgeTable: React.FC<CartridgeTableProps> = ({
           className="flex items-center space-x-1 hover:text-gray-700 font-medium"
           onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}
         >
-          <span>Дата регистрации</span>
+          <span>{t('cartridges.colRegisteredAt')}</span>
           {column.getIsSorted() === 'asc' && <span>↑</span>}
           {column.getIsSorted() === 'desc' && <span>↓</span>}
         </button>
       ),
-      cell: info => {
-        const date = new Date(info.getValue())
-        return date.toLocaleDateString('ru-RU')
-      },
+      cell: info => formatDate(info.getValue(), locale),
     }),
     columnHelper.display({
       id: 'actions',
-      header: 'Действия',
+      header: t('cartridges.colActions'),
       cell: info => {
         const cartridge = info.row.original
         return (
           <div className="flex space-x-2">
-            {cartridge.status !== 'CARTRIDGE_STATUS_RETIRED' && (
+            {cartridge.status !== CARTRIDGE_STATUS.RETIRED && (
               <>
-                {cartridge.status !== 'CARTRIDGE_STATUS_REFILLING' && (
+                {cartridge.status !== CARTRIDGE_STATUS.REFILLING && (
                   <button
                     onClick={() => onSendToRefill(cartridge.id)}
                     disabled={!canOperate}
                     className="text-yellow-600 hover:text-yellow-900 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40"
-                    title="Отправить на заправку"
+                    title={t('cartridges.actionSend')}
                   >
                     🔄
                   </button>
                 )}
-                {cartridge.status === 'CARTRIDGE_STATUS_REFILLING' && (
+                {cartridge.status === CARTRIDGE_STATUS.REFILLING && (
                   <button
                     onClick={() => onReceiveFromRefill(cartridge.id)}
                     disabled={!canOperate}
                     className="text-green-600 hover:text-green-900 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40"
-                    title="Принять с заправки"
+                    title={t('cartridges.actionReceive')}
                   >
                     ✅
                   </button>
@@ -137,7 +133,7 @@ export const CartridgeTable: React.FC<CartridgeTableProps> = ({
                   onClick={() => onRetire(cartridge.id)}
                   disabled={!canOperate}
                   className="text-red-600 hover:text-red-900 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40"
-                  title="Утилизировать"
+                  title={t('cartridges.actionRetire')}
                 >
                   🗑️
                 </button>
@@ -146,7 +142,7 @@ export const CartridgeTable: React.FC<CartridgeTableProps> = ({
             <button
               onClick={() => onViewHistory(cartridge.id)}
               className="text-blue-600 hover:text-blue-900 text-sm font-medium"
-              title="История"
+              title={t('cartridges.actionHistory')}
             >
               📋
             </button>
@@ -154,7 +150,7 @@ export const CartridgeTable: React.FC<CartridgeTableProps> = ({
         )
       },
     }),
-  ]
+  ], [t, locale, canOperate, onSendToRefill, onReceiveFromRefill, onRetire, onViewHistory])
 
   const table = useReactTable({
     data: cartridges,
@@ -198,7 +194,7 @@ export const CartridgeTable: React.FC<CartridgeTableProps> = ({
       </table>
       {cartridges.length === 0 && (
         <div className="text-center py-8 text-gray-500">
-          Картриджи не найдены
+          {t('cartridges.emptyTable')}
         </div>
       )}
     </div>

@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 export interface CartridgeToRegister {
   id: string
@@ -8,7 +9,7 @@ export interface CartridgeToRegister {
 
 interface BulkRegisterModalProps {
   cartridgesToRegister: CartridgeToRegister[]
-  materialStyles?: any
+  materialStyles?: Record<string, string>
   onClose: () => void
   onRegisterAll: (cartridges: CartridgeToRegister[]) => Promise<void>
   isLoading?: boolean
@@ -20,6 +21,7 @@ export const BulkRegisterModal: React.FC<BulkRegisterModalProps> = ({
   onRegisterAll,
   isLoading = false,
 }) => {
+  const { t } = useTranslation()
   const [cartridgeList, setCartridgeList] = useState<CartridgeToRegister[]>(cartridgesToRegister)
 
   const handleUpdateCartridge = (id: string, model: string) => {
@@ -53,8 +55,8 @@ export const BulkRegisterModal: React.FC<BulkRegisterModalProps> = ({
             <div className="flex items-center">
               <span className="text-2xl mr-3">📋</span>
               <div>
-                <h3 className="text-lg font-medium text-gray-900">Регистрация картриджей</h3>
-                <p className="text-sm text-gray-500">Для каждого картриджа укажите тип</p>
+                <h3 className="text-lg font-medium text-gray-900">{t('bulkRegister.title')}</h3>
+                <p className="text-sm text-gray-500">{t('bulkRegister.subtitle')}</p>
               </div>
             </div>
           </div>
@@ -68,7 +70,7 @@ export const BulkRegisterModal: React.FC<BulkRegisterModalProps> = ({
                     <div className="flex items-center justify-between">
                       <p className="text-sm font-medium text-gray-900">{cartridge.id}</p>
                       {cartridge.isNew && (
-                        <span className="text-xs bg-orange-100 text-orange-700 px-2 py-1 rounded">Новый</span>
+                        <span className="text-xs bg-orange-100 text-orange-700 px-2 py-1 rounded">{t('bulkRegister.newBadge')}</span>
                       )}
                     </div>
                   </div>
@@ -77,7 +79,7 @@ export const BulkRegisterModal: React.FC<BulkRegisterModalProps> = ({
                     type="text"
                     value={cartridge.model}
                     onChange={(e) => handleUpdateCartridge(cartridge.id, e.target.value)}
-                    placeholder="Введите тип картриджа"
+                    placeholder={t('bulkRegister.modelPlaceholder')}
                     className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent uppercase"
                     autoComplete="off"
                     disabled={isLoading}
@@ -95,7 +97,7 @@ export const BulkRegisterModal: React.FC<BulkRegisterModalProps> = ({
               disabled={isLoading}
               className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50"
             >
-              Отмена
+              {t('common.cancel')}
             </button>
             <button
               type="button"
@@ -103,7 +105,7 @@ export const BulkRegisterModal: React.FC<BulkRegisterModalProps> = ({
               disabled={isLoading || !isValid}
               className="px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md hover:bg-blue-700 disabled:opacity-50"
             >
-              {isLoading ? 'Регистрация...' : `Зарегистрировать (${cartridgeList.length})`}
+              {isLoading ? t('bulkRegister.submitting') : t('bulkRegister.submit', { count: cartridgeList.length })}
             </button>
           </div>
         </div>

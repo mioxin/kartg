@@ -1,10 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useCartridgeStore } from '../store/cartridgeStore'
-import { modelApi, ModelItem, operationApi, cartridgeApi } from '../api/api'
+import { modelApi, ModelItem, operationApi, cartridgeApi, getApiErrorMessage } from '../api/api'
 import BulkRegisterModal, { CartridgeToRegister } from '../components/BulkRegisterModal.tsx'
 import { useAuthStore } from '../store/authStore'
+import { CARTRIDGE_STATUS, getCartridgeStatusDisplay } from '../constants/cartridgeStatus'
+import { OPERATION_TAB_CONFIG, OperationMode } from '../constants/operations'
+import { getCurrentLocale } from '../i18n'
+import { formatNumber } from '../utils/format'
 
-type OperationType = 'send' | 'receive' | 'retire'
+type OperationType = OperationMode
 
 interface CartridgeItem {
   id: string
@@ -13,6 +18,8 @@ interface CartridgeItem {
 }
 
 export const OperationsPage: React.FC = () => {
+  const { t } = useTranslation()
+  const locale = getCurrentLocale()
   const canOperate = useAuthStore(state => state.user?.role !== 'analyst')
   const { sendToRefill, receiveFromRefill, retireCartridge, addToast, getCartridge } = useCartridgeStore()
 
@@ -149,9 +156,9 @@ export const OperationsPage: React.FC = () => {
               model: registered.model,
             })
           } else {
-            addToast(validity.message || `Операция для ${cartridge.id} невозможна`, 'error')
+            addToast(validity.message || t('operations.operationNotAllowed', { id: cartridge.id }), 'error')
           }
-        } catch (err: any) {
+        } catch (err: unknown) {
           console.error(`Ошибка при регистрации ${cartridge.id}:`, err)
         }
       }
@@ -159,15 +166,15 @@ export const OperationsPage: React.FC = () => {
       // Добавляем новые картриджи в список
       if (newCartridges.length > 0) {
         setCurrentList([...currentList, ...newCartridges])
-        addToast(`Зарегистрировано и добавлено ${newCartridges.length} картриджей`, 'success')
+        addToast(t('operations.registeredAdded', { count: newCartridges.length }), 'success')
       }
 
       setShowBulkRegisterModal(false)
       setInputId('')
       setBulkCartridgesToRegister([])
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Ошибка при массовой регистрации:', err)
-      addToast('Ошибка при регистрации картриджей', 'error')
+      addToast(t('operations.bulkRegisterError'), 'error')
     } finally {
       setBulkRegisterLoading(false)
     }
@@ -194,25 +201,31 @@ export const OperationsPage: React.FC = () => {
     
     if (opType === 'send') {
       // Отправить на заправку можно только картридж со статусом "В использовании"
-      if (status === 'CARTRIDGE_STATUS_REFILLING') {
-        return { valid: false, message: `Картридж ${cartridge.id} уже на заправке` }
+      if (status === CARTRIDGE_STATUS.REFILLING) {
+        return { valid: false, message: t('operations.alreadyRefilling', { id: cartridge.id }) }
       }
-      if (status === 'CARTRIDGE_STATUS_RETIRED') {
-        return { valid: false, message: `Картридж ${cartridge.id} утилизирован` }
+      if (status === CARTRIDGE_STATUS.RETIRED) {
+        return { valid: false, message: t('operations.retiredError', { id: cartridge.id }) }
       }
     }
     
     if (opType === 'receive') {
       // Принять с заправки можно только картридж со статусом "На заправке"
-      if (status !== 'CARTRIDGE_STATUS_REFILLING') {
-        return { valid: false, message: `Картридж ${cartridge.id} не находится на заправке (статус: ${getStatusLabel(status)})` }
+      if (status !== CARTRIDGE_STATUS.REFILLING) {
+        return {
+          valid: false,
+          message: t('operations.notInRefilling', {
+            id: cartridge.id,
+            status: getCartridgeStatusDisplay(status, t).label,
+          }),
+        }
       }
     }
     
     if (opType === 'retire') {
       // Утилизировать можно только картридж со статусом "В использовании" или "На заправке"
-      if (status === 'CARTRIDGE_STATUS_RETIRED') {
-        return { valid: false, message: `Картридж ${cartridge.id} уже утилизирован` }
+      if (status === CARTRIDGE_STATUS.RETIRED) {
+        return { valid: false, message: t('operations.alreadyRetired', { id: cartridge.id }) }
       }
     }
     
@@ -225,7 +238,7 @@ export const OperationsPage: React.FC = () => {
     const input = inputId.trim()
     
     if (!input) {
-      addToast('Введите ID картриджей', 'error')
+      addToast(t('operations.enterIds'), 'error')
       return
     }
 
@@ -233,14 +246,14 @@ export const OperationsPage: React.FC = () => {
     const cartridgeIds = parseBulkInput(input)
     
     if (cartridgeIds.length === 0) {
-      addToast('Введите корректные ID картриджей', 'error')
+      addToast(t('operations.enterValidIds'), 'error')
       return
     }
 
     // Проверяем, нет ли дублей в текущем списке
     const duplicates = cartridgeIds.filter(id => currentList.some(c => c.id === id))
     if (duplicates.length > 0) {
-      addToast(`Картриджи уже в списке: ${duplicates.join(', ')}`, 'error')
+      addToast(t('operations.duplicatesInList', { ids: duplicates.join(', ') }), 'error')
       return
     }
 
@@ -259,9 +272,9 @@ export const OperationsPage: React.FC = () => {
             model: cartridge.model,
           })
         } else {
-          addToast(validity.message || `Операция для ${id} невозможна`, 'error')
+          addToast(validity.message || t('operations.operationNotAllowed', { id }), 'error')
         }
-      } catch (err) {
+      } catch {
         notFoundIds.push(id)
       }
     }
@@ -277,8 +290,7 @@ export const OperationsPage: React.FC = () => {
       setShowBulkRegisterModal(true)
     } else {
       setInputId('')
-      const count = validCartridges.length
-      addToast(`Добавлено ${count} картридж${count === 1 ? '' : count < 5 ? 'а' : 'ей'}`, 'success')
+      addToast(t('operations.addedCount', { count: validCartridges.length }), 'success')
       inputRef.current?.focus()
     }
   }
@@ -287,7 +299,7 @@ export const OperationsPage: React.FC = () => {
   const handleRegisterCartridge = async () => {
     if (!canOperate) return
     if (!inputModel.trim()) {
-      addToast('Введите модель картриджа', 'error')
+      addToast(t('operations.enterModel'), 'error')
       return
     }
 
@@ -307,8 +319,8 @@ export const OperationsPage: React.FC = () => {
       setInputModel('')
       setInputId('')
       inputRef.current?.focus()
-      addToast(`Картридж ${pendingId} зарегистрирован`, 'success')
-    } catch (err: any) {
+      addToast(t('operations.registeredSingle', { id: pendingId }), 'success')
+    } catch {
       // Ошибка уже обработана в store
     }
   }
@@ -352,7 +364,7 @@ export const OperationsPage: React.FC = () => {
   const handleExecuteOperation = async () => {
     if (!canOperate) return
     if (currentList.length === 0) {
-      addToast('Добавьте хотя бы один картридж', 'error')
+      addToast(t('operations.addAtLeastOne'), 'error')
       return
     }
 
@@ -366,7 +378,7 @@ export const OperationsPage: React.FC = () => {
     }
 
     if (invalidCartridges.length > 0) {
-      addToast(`Невозможно выполнить операцию:\n${invalidCartridges.join('\n')}`, 'error')
+      addToast(t('operations.cannotExecute', { errors: invalidCartridges.join('\n') }), 'error')
       return
     }
 
@@ -374,7 +386,6 @@ export const OperationsPage: React.FC = () => {
     let successCount = 0
     let errorCount = 0
     const processedIds: string[] = []
-    const sentCartridges: CartridgeItem[] = []
 
     for (const cartridge of currentList) {
       setProcessingId(cartridge.id)
@@ -383,14 +394,13 @@ export const OperationsPage: React.FC = () => {
         const currentCartridge = await getCartridge(cartridge.id)
         const validity = checkOperationValidity(currentCartridge, operationType)
         if (!validity.valid) {
-          addToast(validity.message || `Операция для ${cartridge.id} невозможна`, 'error')
+          addToast(validity.message || t('operations.operationNotAllowed', { id: cartridge.id }), 'error')
           errorCount++
           continue
         }
 
         if (operationType === 'send') {
           await sendToRefill(cartridge.id, '')
-          sentCartridges.push(cartridge)
         } else if (operationType === 'receive') {
           await receiveFromRefill(cartridge.id, '')
         } else {
@@ -398,7 +408,7 @@ export const OperationsPage: React.FC = () => {
         }
         successCount++
         processedIds.push(cartridge.id)
-      } catch (err: any) {
+      } catch {
         errorCount++
       }
       setProcessingId(null)
@@ -409,7 +419,15 @@ export const OperationsPage: React.FC = () => {
 
     setLoading(false)
     if (successCount > 0) {
-      addToast(`${currentOp.label}: выполнено ${successCount}, ошибок ${errorCount}${operationType === 'send' ? '. Акт можно получить из общей истории.' : ''}`, errorCount > 0 ? 'error' : 'success')
+      addToast(
+        t('operations.executeSummary', {
+          label: t(currentOp.labelKey),
+          success: successCount,
+          errors: errorCount,
+          actNote: operationType === 'send' ? t('operations.executeActNote') : '',
+        }),
+        errorCount > 0 ? 'error' : 'success'
+      )
     }
 
     await loadRefillActCount()
@@ -428,19 +446,13 @@ export const OperationsPage: React.FC = () => {
         newWindow.document.close()
       }
 
-      addToast('Акт сгенерирован и открыт в новой вкладке', 'success')
-    } catch (err: any) {
-      addToast(`Ошибка при генерации акта: ${err.message}`, 'error')
+      addToast(t('operations.actGenerated'), 'success')
+    } catch (err: unknown) {
+      addToast(t('operations.actError', { error: getApiErrorMessage(err, '') }), 'error')
     }
   }
 
-  const operationLabels = {
-    send: { label: 'На заправку', icon: '🔄', color: 'yellow', description: 'Отправка картриджей в сервисный центр' },
-    receive: { label: 'С заправки', icon: '✅', color: 'green', description: 'Прием картриджей после заправки' },
-    retire: { label: 'На утилизацию', icon: '🗑️', color: 'red', description: 'Списание картриджей' },
-  }
-
-  const currentOp = operationLabels[operationType]
+  const currentOp = OPERATION_TAB_CONFIG[operationType]
   const colorClasses = {
     yellow: {
       border: 'border-yellow-500',
@@ -468,27 +480,7 @@ export const OperationsPage: React.FC = () => {
     },
   }
 
-  const currentColors = colorClasses[currentOp.color as keyof typeof colorClasses]
-
-  const getStatusLabel = (status: string | undefined) => {
-    if (!status) return ''
-    switch (status) {
-      case 'CARTRIDGE_STATUS_IN_USE': return 'В использовании'
-      case 'CARTRIDGE_STATUS_REFILLING': return 'На заправке'
-      case 'CARTRIDGE_STATUS_RETIRED': return 'Утилизирован'
-      default: return status
-    }
-  }
-
-  const getStatusColor = (status: string | undefined) => {
-    if (!status) return 'bg-gray-100 text-gray-800'
-    switch (status) {
-      case 'CARTRIDGE_STATUS_IN_USE': return 'bg-green-100 text-green-800'
-      case 'CARTRIDGE_STATUS_REFILLING': return 'bg-yellow-100 text-yellow-800'
-      case 'CARTRIDGE_STATUS_RETIRED': return 'bg-red-100 text-red-800'
-      default: return 'bg-gray-100 text-gray-800'
-    }
-  }
+  const currentColors = colorClasses[currentOp.color]
 
   // Получить цвет границы формы по типу операции
   const getFormBorderColor = () => {
@@ -497,29 +489,29 @@ export const OperationsPage: React.FC = () => {
       green: 'border-green-300',
       red: 'border-red-300',
     }
-    return colorMap[currentOp.color as keyof typeof colorMap]
+    return colorMap[currentOp.color]
   }
 
   return (
     <div className="px-4 py-6 sm:px-0">
-      <h2 className="text-2xl font-bold text-gray-900 mb-6">Операции</h2>
+      <h2 className="text-2xl font-bold text-gray-900 mb-6">{t('operations.title')}</h2>
 
       <div className="max-w-3xl mx-auto">
         <div className="bg-white shadow rounded-lg overflow-hidden">
           {/* Выбор типа операции */}
           <div className="grid grid-cols-3 border-b border-gray-200">
-            {Object.entries(operationLabels).map(([key, op]) => (
+            {Object.entries(OPERATION_TAB_CONFIG).map(([key, op]) => (
               <button
                 key={key}
                 onClick={() => setOperationType(key as OperationType)}
                 className={`py-4 px-2 text-center transition-colors ${
                   operationType === key
-                    ? `${currentColors.light} border-b-2 border-${op.color}-500 ${currentColors.text}`
+                    ? `${currentColors.light} border-b-2 ${currentColors.border} ${currentColors.text}`
                     : 'text-gray-600 hover:bg-gray-50'
                 }`}
               >
                 <span className="text-xl block mb-1">{op.icon}</span>
-                <span className="text-sm font-medium">{op.label}</span>
+                <span className="text-sm font-medium">{t(op.labelKey)}</span>
               </button>
             ))}
           </div>
@@ -527,13 +519,13 @@ export const OperationsPage: React.FC = () => {
           {/* Форма */}
           <div className="p-6">
             <div className="mb-4">
-              <p className="text-sm text-gray-600">{currentOp.description}</p>
+              <p className="text-sm text-gray-600">{t(currentOp.descriptionKey)}</p>
             </div>
 
             {/* Универсальный ввод ID картриджей */}
             <div className="mb-4">
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                Введите ID картриджей
+                {t('operations.inputLabel')}
               </label>
               <div className="flex space-x-2">
                 <input
@@ -542,7 +534,7 @@ export const OperationsPage: React.FC = () => {
                   value={inputId}
                   onChange={(e) => setInputId(e.target.value)}
                   onKeyPress={handleKeyPress}
-                  placeholder="Например: CART-001 или CART-001, CART-002; CART-003"
+                  placeholder={t('operations.inputPlaceholder')}
                   className={`flex-1 px-4 py-3 border border-gray-300 rounded-md focus:outline-none focus:ring-2 ${currentColors.ring} uppercase`}
                   autoComplete="off"
                   disabled={!canOperate || loading || showModelInput}
@@ -553,11 +545,11 @@ export const OperationsPage: React.FC = () => {
                   disabled={!canOperate || loading || !inputId.trim() || showModelInput}
                   className={`px-6 py-3 ${currentColors.bg} text-white rounded-md ${currentColors.hover} font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors`}
                 >
-                  Добавить
+                  {t('operations.addButton')}
                 </button>
               </div>
               <p className="mt-1 text-xs text-gray-500">
-                Введите один или несколько ID через запятую, точку с запятой или пробел. Нажмите Enter или кнопку "Добавить"
+                {t('operations.inputHint')}
               </p>
             </div>
 
@@ -567,17 +559,17 @@ export const OperationsPage: React.FC = () => {
                 <div className="flex items-start mb-3">
                   <span className="text-xl mr-2">ℹ️</span>
                   <div>
-                    <p className="text-sm font-medium text-gray-900">Картридж не найден</p>
-                    <p className="text-xs text-gray-600">Зарегистрировать новый картридж?</p>
+                    <p className="text-sm font-medium text-gray-900">{t('operations.notFoundTitle')}</p>
+                    <p className="text-xs text-gray-600">{t('operations.notFoundPrompt')}</p>
                   </div>
                 </div>
                 <div className="flex items-center space-x-2 mb-2">
-                  <span className="text-sm font-medium text-gray-700">ID:</span>
+                  <span className="text-sm font-medium text-gray-700">{t('operations.inlineIdLabel')}</span>
                   <span className={`px-3 py-1 bg-white border border-gray-300 rounded-md font-mono text-sm`}>{pendingId}</span>
                 </div>
                 <div className="relative">
                   <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Модель картриджа *
+                    {t('operations.inlineModelLabel')}
                   </label>
                   <input
                     ref={modelInputRef}
@@ -589,7 +581,7 @@ export const OperationsPage: React.FC = () => {
                     }}
                     onFocus={() => setShowModelSuggestions(true)}
                     onKeyPress={handleModelKeyPress}
-                    placeholder="Начните вводить название модели..."
+                    placeholder={t('registerForm.modelPlaceholder')}
                     className={`w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 ${currentColors.ring} text-sm`}
                     autoComplete="off"
                   />
@@ -607,7 +599,7 @@ export const OperationsPage: React.FC = () => {
                         >
                           <span className="text-gray-900">{model.name}</span>
                           <span className="text-xs text-gray-500">
-                            {model.usageCount} шт.
+                            {t('common.pcs', { count: model.usageCount })}
                           </span>
                         </li>
                       ))}
@@ -615,7 +607,7 @@ export const OperationsPage: React.FC = () => {
                   )}
                   {showModelSuggestions && filteredModels.length === 0 && inputModel && (
                     <div className="absolute z-30 w-full mb-1 bottom-full bg-white border border-gray-300 rounded-md shadow-lg px-4 py-2 text-sm text-gray-500">
-                      Нет совпадений. Введите новое название модели.
+                      {t('registerForm.noModelMatches')}
                     </div>
                   )}
                 </div>
@@ -626,7 +618,7 @@ export const OperationsPage: React.FC = () => {
                     disabled={!canOperate}
                     className={`flex-1 px-4 py-2 ${currentColors.bg} text-white rounded-md ${currentColors.hover} text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50`}
                   >
-                    Зарегистрировать
+                    {t('operations.inlineRegisterButton')}
                   </button>
                   <button
                     type="button"
@@ -634,7 +626,7 @@ export const OperationsPage: React.FC = () => {
                     disabled={!canOperate}
                     className="px-4 py-2 bg-gray-200 text-gray-700 rounded-md hover:bg-gray-300 text-sm font-medium transition-colors"
                   >
-                    Отмена
+                    {t('common.cancel')}
                   </button>
                 </div>
               </div>
@@ -644,7 +636,7 @@ export const OperationsPage: React.FC = () => {
             <div className="mb-6">
               <div className="flex justify-between items-center mb-2">
                 <label className="block text-sm font-medium text-gray-700">
-                  Картриджи для операции ({currentList.length})
+                  {t('operations.listLabel', { count: currentList.length })}
                 </label>
                 {currentList.length > 0 && (
                   <button
@@ -654,7 +646,7 @@ export const OperationsPage: React.FC = () => {
                     disabled={!canOperate || loading}
                   >
                     <span className="mr-1">🗑️</span>
-                    Очистить список
+                    {t('operations.clearList')}
                   </button>
                 )}
               </div>
@@ -664,41 +656,44 @@ export const OperationsPage: React.FC = () => {
                   <div className="flex items-center justify-center h-[200px] text-gray-400">
                     <div className="text-center">
                       <span className="text-4xl block mb-2">📦</span>
-                      <p>Список пуст</p>
-                      <p className="text-sm">Добавьте картриджи для операции</p>
+                      <p>{t('operations.emptyListTitle')}</p>
+                      <p className="text-sm">{t('operations.emptyListSubtitle')}</p>
                     </div>
                   </div>
                 ) : (
                   <ul className="divide-y divide-gray-200">
-                    {currentList.map((cartridge) => (
-                      <li
-                        key={cartridge.id}
-                        className={`flex items-center justify-between p-3 hover:bg-white transition-colors ${
-                          processingId === cartridge.id ? 'bg-white animate-pulse' : ''
-                        }`}
-                      >
-                        <div className="flex items-center space-x-3">
-                          <span className="text-lg">{currentOp.icon}</span>
-                          <div>
-                            <p className="font-medium text-gray-900">{cartridge.id}</p>
-                            <p className="text-xs text-gray-500">{cartridge.model || 'Модель не указана'}</p>
+                    {currentList.map((cartridge) => {
+                      const statusDisplay = getCartridgeStatusDisplay(cartridge.status, t)
+                      return (
+                        <li
+                          key={cartridge.id}
+                          className={`flex items-center justify-between p-3 hover:bg-white transition-colors ${
+                            processingId === cartridge.id ? 'bg-white animate-pulse' : ''
+                          }`}
+                        >
+                          <div className="flex items-center space-x-3">
+                            <span className="text-lg">{currentOp.icon}</span>
+                            <div>
+                              <p className="font-medium text-gray-900">{cartridge.id}</p>
+                              <p className="text-xs text-gray-500">{cartridge.model || t('operations.modelNotSpecified')}</p>
+                            </div>
                           </div>
-                        </div>
-                        <div className="flex items-center space-x-2">
-                          <span className={`px-2 py-1 text-xs font-medium rounded-full ${getStatusLabel(cartridge.status) ? getStatusColor(cartridge.status) : 'bg-gray-100 text-gray-800'}`}>
-                            {getStatusLabel(cartridge.status) || 'Неизвестно'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveCartridge(cartridge.id)}
-                            className="text-gray-400 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50"
-                            disabled={!canOperate || loading || processingId === cartridge.id}
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      </li>
-                    ))}
+                          <div className="flex items-center space-x-2">
+                            <span className={`px-2 py-1 text-xs font-medium rounded-full ${statusDisplay.badgeClass}`}>
+                              {statusDisplay.label || t('common.unknown')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveCartridge(cartridge.id)}
+                              className="text-gray-400 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50"
+                              disabled={!canOperate || loading || processingId === cartridge.id}
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </li>
+                      )
+                    })}
                   </ul>
                 )}
               </div>
@@ -717,14 +712,14 @@ export const OperationsPage: React.FC = () => {
                     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
                     <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
                   </svg>
-                  Обработка...
+                  {t('operations.processing')}
                 </span>
               ) : (
                 <span className="flex items-center">
                   <span className="mr-2">{currentOp.icon}</span>
-                  {operationType === 'send' && `Выдать на заправку (${currentList.length})`}
-                  {operationType === 'receive' && `Принять с заправки (${currentList.length})`}
-                  {operationType === 'retire' && `Списать (${currentList.length})`}
+                  {operationType === 'send' && t('operations.executeSend', { count: currentList.length })}
+                  {operationType === 'receive' && t('operations.executeReceive', { count: currentList.length })}
+                  {operationType === 'retire' && t('operations.executeRetire', { count: currentList.length })}
                 </span>
               )}
             </button>
@@ -738,7 +733,13 @@ export const OperationsPage: React.FC = () => {
               >
                 <span className="flex items-center">
                   <span className="mr-2">📄</span>
-                  Акт выдачи ({refillActCount > 0 ? `всего ${refillActCount}` : 'нет отправок'})
+                  {t('operations.generateAct', {
+                    detail:
+                      refillActCount > 0
+                        ? t('operations.generateActTotal', { count: Number(refillActCount) })
+                        : t('operations.generateActNone'),
+                  })}{' '}
+                  {refillActCount > 0 ? `(${formatNumber(refillActCount, locale)})` : ''}
                 </span>
               </button>
             )}
@@ -758,12 +759,12 @@ export const OperationsPage: React.FC = () => {
 
         {/* Подсказка */}
         <div className="mt-6 bg-blue-50 border border-blue-200 rounded-lg p-4">
-          <h4 className="text-sm font-medium text-blue-900 mb-2">💡 Подсказка</h4>
+          <h4 className="text-sm font-medium text-blue-900 mb-2">{t('operations.tipTitle')}</h4>
           <ul className="text-sm text-blue-700 space-y-1">
-            <li>• Введите один или несколько ID картриджей через запятую, точку с запятой или пробел</li>
-            <li>• Не найденные картриджи можно зарегистрировать в модальном окне</li>
-            <li>• При приеме с заправки счетчик заправок увеличивается автоматически</li>
-            <li>• Кнопка "Акт выдачи" всегда доступна для операций выдачи и включает историю всех отправленных картриджей</li>
+            <li>{t('operations.tip1')}</li>
+            <li>{t('operations.tip2')}</li>
+            <li>{t('operations.tip3')}</li>
+            <li>{t('operations.tip4')}</li>
           </ul>
         </div>
       </div>

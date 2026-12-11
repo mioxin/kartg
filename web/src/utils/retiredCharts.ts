@@ -11,14 +11,15 @@ export type RetiredChartByModel = {
 }
 
 export const buildRetiredChartsByModel = (
-  cartridges: Pick<Cartridge, 'model' | 'status' | 'totalRefills'>[]
+  cartridges: Pick<Cartridge, 'model' | 'status' | 'totalRefills'>[],
+  unknownModelLabel = ''
 ): RetiredChartByModel[] => {
   const grouped = new Map<string, Map<number, number>>()
 
   for (const cartridge of cartridges) {
     if (cartridge.status !== 'CARTRIDGE_STATUS_RETIRED') continue
 
-    const model = cartridge.model?.trim() || 'Неизвестно'
+    const model = cartridge.model?.trim() || unknownModelLabel
     const refillCount = Number(cartridge.totalRefills ?? 0)
 
     if (!Number.isFinite(refillCount)) continue

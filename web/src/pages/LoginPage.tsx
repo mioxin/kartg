@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '../store/authStore'
 import { authApi, getApiErrorMessage } from '../api/api'
 
@@ -7,6 +8,7 @@ const DEFAULT_USERNAME = 'admin'
 const STORAGE_KEY = 'kartg_username'
 
 export const LoginPage: React.FC = () => {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const { login, isAuthenticated } = useAuthStore()
 
@@ -41,14 +43,14 @@ export const LoginPage: React.FC = () => {
       login(response.token, response.user)
       navigate(response.user.passwordChangeRequired ? '/change-password' : '/')
     } catch (err: unknown) {
-      setError(getApiErrorMessage(err, 'Ошибка при входе. Проверьте логин и пароль.'))
+      setError(getApiErrorMessage(err, t('auth.loginErrorFallback')))
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div className="min-h-screen bg-gray-100 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+    <div className="flex-1 flex flex-col justify-center py-8 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md">
         <div className="text-center">
           <span className="text-5xl">🖨️</span>
@@ -56,7 +58,7 @@ export const LoginPage: React.FC = () => {
             kartg
           </h2>
           <p className="mt-2 text-sm text-gray-600">
-            Система учета картриджей
+            {t('auth.subtitle')}
           </p>
         </div>
       </div>
@@ -72,7 +74,7 @@ export const LoginPage: React.FC = () => {
 
             <div>
               <label htmlFor="username" className="block text-sm font-medium text-gray-700">
-                Имя пользователя
+                {t('auth.username')}
               </label>
               <div className="mt-1">
                 <input
@@ -91,7 +93,7 @@ export const LoginPage: React.FC = () => {
 
             <div>
               <label htmlFor="password" className="block text-sm font-medium text-gray-700">
-                Пароль <span className="text-gray-400 font-normal"></span>
+                {t('auth.password')} <span className="text-gray-400 font-normal"></span>
               </label>
               <div className="mt-1">
                 <input
@@ -102,7 +104,7 @@ export const LoginPage: React.FC = () => {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="appearance-none block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="Минимум 12 символов"
+                  placeholder={t('auth.passwordPlaceholder')}
                 />
               </div>
             </div>
@@ -119,10 +121,10 @@ export const LoginPage: React.FC = () => {
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
                     </svg>
-                    Вход...
+                    {t('auth.signingIn')}
                   </span>
                 ) : (
-                  'Войти'
+                  t('auth.signIn')
                 )}
               </button>
             </div>

@@ -1,13 +1,19 @@
 import React, { useEffect, useState, useRef } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useCartridgeStore } from '../store/cartridgeStore'
 import { CartridgeTable } from '../components/CartridgeTable'
 import { Modal } from '../components/Modal'
 import { RegisterForm } from '../components/RegisterForm'
 import { OperationForm } from '../components/OperationForm'
-import { HistoryModal } from '../components/HistoryModal'
+import { HistoryModal, HistoryTransaction } from '../components/HistoryModal'
 import { useAuthStore } from '../store/authStore'
+import { CARTRIDGE_STATUS, CARTRIDGE_STATUS_META } from '../constants/cartridgeStatus'
+import { getCurrentLocale } from '../i18n'
+import { formatNumber } from '../utils/format'
 
 export const CartridgesPage: React.FC = () => {
+  const { t } = useTranslation()
+  const locale = getCurrentLocale()
   const canOperate = useAuthStore(state => state.user?.role !== 'analyst')
   const {
     cartridges,
@@ -31,7 +37,7 @@ export const CartridgesPage: React.FC = () => {
   const [showHistoryModal, setShowHistoryModal] = useState(false)
   const [selectedCartridgeId, setSelectedCartridgeId] = useState('')
   const [operationType, setOperationType] = useState<'send' | 'receive' | 'retire'>('send')
-  const [history, setHistory] = useState<any[]>([])
+  const [history, setHistory] = useState<HistoryTransaction[]>([])
 
   const searchInputRef = useRef<HTMLInputElement>(null)
   const pageSize = 20
@@ -43,20 +49,20 @@ export const CartridgesPage: React.FC = () => {
 
   useEffect(() => {
     fetchCartridges(page, pageSize, search, statusFilter)
-  }, [page, search, statusFilter])
+  }, [page, search, statusFilter, fetchCartridges])
 
   useEffect(() => {
     if (error) {
       const timer = setTimeout(() => clearError(), 5000)
       return () => clearTimeout(timer)
     }
-  }, [error])
+  }, [error, clearError])
 
   const handleRegister = async (id: string, model: string) => {
     try {
       await registerCartridge(id, model)
       setShowRegisterModal(false)
-    } catch (err) {
+    } catch {
       // Ошибка уже обработана в store
     }
   }
@@ -89,7 +95,7 @@ export const CartridgesPage: React.FC = () => {
         await retireCartridge(cartridgeId, comment)
       }
       setShowOperationModal(false)
-    } catch (err) {
+    } catch {
       // Ошибка уже обработана в store
     }
   }
@@ -110,13 +116,13 @@ export const CartridgesPage: React.FC = () => {
   return (
     <div className="px-4 py-6 sm:px-0">
       <div className="flex justify-between items-center mb-6">
-        <h2 className="text-2xl font-bold text-gray-900">Картриджи</h2>
+        <h2 className="text-2xl font-bold text-gray-900">{t('cartridges.title')}</h2>
         <button
           onClick={() => setShowRegisterModal(true)}
           disabled={!canOperate}
           className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 font-medium disabled:cursor-not-allowed disabled:opacity-50"
         >
-          + Зарегистрировать
+          {t('cartridges.registerButton')}
         </button>
       </div>
 
@@ -132,7 +138,7 @@ export const CartridgesPage: React.FC = () => {
             <input
               ref={searchInputRef}
               type="text"
-              placeholder="Поиск по ID или модели... (Ctrl+K для фокуса)"
+              placeholder={t('cartridges.searchPlaceholder')}
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value)
@@ -155,10 +161,10 @@ export const CartridgesPage: React.FC = () => {
               }}
               className="px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
-              <option value="">Все статусы</option>
-              <option value="CARTRIDGE_STATUS_IN_USE">В использовании</option>
-              <option value="CARTRIDGE_STATUS_REFILLING">На заправке</option>
-              <option value="CARTRIDGE_STATUS_RETIRED">Утилизирован</option>
+              <option value="">{t('cartridges.allStatuses')}</option>
+              <option value={CARTRIDGE_STATUS.IN_USE}>{t(CARTRIDGE_STATUS_META[CARTRIDGE_STATUS.IN_USE].labelKey)}</option>
+              <option value={CARTRIDGE_STATUS.REFILLING}>{t(CARTRIDGE_STATUS_META[CARTRIDGE_STATUS.REFILLING].labelKey)}</option>
+              <option value={CARTRIDGE_STATUS.RETIRED}>{t(CARTRIDGE_STATUS_META[CARTRIDGE_STATUS.RETIRED].labelKey)}</option>
             </select>
           </div>
         </div>
@@ -180,7 +186,10 @@ export const CartridgesPage: React.FC = () => {
 
         <div className="p-4 border-t flex justify-between items-center">
           <p className="text-sm text-gray-600">
-            Показано {cartridges.length} из {totalCount}
+            {t('cartridges.shownOf', {
+              shown: formatNumber(cartridges.length, locale),
+              total: formatNumber(totalCount, locale),
+            })}
           </p>
           <div className="flex space-x-2">
             <button
@@ -188,17 +197,20 @@ export const CartridgesPage: React.FC = () => {
               disabled={page === 1}
               className="px-3 py-1 border border-gray-300 rounded-md disabled:opacity-50 hover:bg-gray-50"
             >
-              ← Назад
+              {t('cartridges.prevPage')}
             </button>
             <span className="px-3 py-1 text-gray-600">
-              Страница {page} из {totalPages || 1}
+              {t('cartridges.pageOf', {
+                page: formatNumber(page, locale),
+                total: formatNumber(totalPages || 1, locale),
+              })}
             </span>
             <button
               onClick={() => setPage(p => Math.min(totalPages, p + 1))}
               disabled={page >= totalPages}
               className="px-3 py-1 border border-gray-300 rounded-md disabled:opacity-50 hover:bg-gray-50"
             >
-              Вперед →
+              {t('cartridges.nextPage')}
             </button>
           </div>
         </div>
@@ -207,7 +219,7 @@ export const CartridgesPage: React.FC = () => {
       <Modal
         isOpen={showRegisterModal}
         onClose={() => setShowRegisterModal(false)}
-        title="Регистрация картриджа"
+        title={t('cartridges.modalRegisterTitle')}
       >
         <RegisterForm
           onSubmit={handleRegister}
@@ -220,9 +232,9 @@ export const CartridgesPage: React.FC = () => {
         isOpen={showOperationModal}
         onClose={() => setShowOperationModal(false)}
         title={
-          operationType === 'send' ? 'Отправить на заправку' :
-          operationType === 'receive' ? 'Принять с заправки' :
-          'Утилизировать картридж'
+          operationType === 'send' ? t('cartridges.modalSendTitle') :
+          operationType === 'receive' ? t('cartridges.modalReceiveTitle') :
+          t('cartridges.modalRetireTitle')
         }
       >
         <OperationForm
@@ -237,7 +249,7 @@ export const CartridgesPage: React.FC = () => {
       <Modal
         isOpen={showHistoryModal}
         onClose={() => setShowHistoryModal(false)}
-        title="История операций"
+        title={t('cartridges.modalHistoryTitle')}
       >
         <HistoryModal
           cartridgeId={selectedCartridgeId}

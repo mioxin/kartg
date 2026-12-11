@@ -67,7 +67,7 @@ func IsValidTransition(from CartridgeStatus, to CartridgeStatus) error {
 
 	allowed, exists := transitions[from]
 	if !exists {
-		return fmt.Errorf("неизвестный исходный статус: %s", from)
+		return fmt.Errorf("cartridge_unknown_status")
 	}
 
 	for _, status := range allowed {
@@ -76,16 +76,16 @@ func IsValidTransition(from CartridgeStatus, to CartridgeStatus) error {
 		}
 	}
 
-	return fmt.Errorf("недопустимый переход статуса: %s → %s", from, to)
+	return fmt.Errorf("cartridge_invalid_transition")
 }
 
 // CanSendToRefill проверяет, можно ли отправить картридж на заправку
 func (c *Cartridge) CanSendToRefill() error {
 	if c.Status == CartridgeStatusRetired {
-		return fmt.Errorf("нельзя отправить утилизированный картридж на заправку")
+		return fmt.Errorf("cartridge_cannot_send_retired")
 	}
 	if c.Status == CartridgeStatusRefilling {
-		return fmt.Errorf("картридж уже находится на заправке")
+		return fmt.Errorf("cartridge_already_refilling")
 	}
 	return nil
 }
@@ -93,7 +93,7 @@ func (c *Cartridge) CanSendToRefill() error {
 // CanReceiveFromRefill проверяет, можно ли принять картридж с заправки
 func (c *Cartridge) CanReceiveFromRefill() error {
 	if c.Status != CartridgeStatusRefilling {
-		return fmt.Errorf("картридж не находится на заправке (текущий статус: %s)", c.Status)
+		return fmt.Errorf("cartridge_not_in_refilling")
 	}
 	return nil
 }
@@ -101,7 +101,7 @@ func (c *Cartridge) CanReceiveFromRefill() error {
 // CanRetire проверяет, можно ли утилизировать картридж
 func (c *Cartridge) CanRetire() error {
 	if c.Status == CartridgeStatusRetired {
-		return fmt.Errorf("картридж уже утилизирован")
+		return fmt.Errorf("cartridge_already_retired")
 	}
 	return nil
 }
