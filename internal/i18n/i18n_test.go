@@ -110,6 +110,73 @@ func TestDetectLanguage(t *testing.T) {
 	}
 }
 
+func TestLocalizeUnknownLocaleFallback(t *testing.T) {
+	err := InitLocalizer()
+	if err != nil {
+		t.Fatalf("Failed to initialize localizer: %v", err)
+	}
+
+	// Неизвестная локаль должна использовать русский fallback
+	got := GlobalLocalizer.Localize("fr", "auth.login.success", map[string]string{"Username": "test"})
+	want := "Успешный вход, test"
+	if got != want {
+		t.Errorf("Localize() with unknown locale = %v, want %v", got, want)
+	}
+}
+
+func TestLocalizeUntranslatedKey(t *testing.T) {
+	err := InitLocalizer()
+	if err != nil {
+		t.Fatalf("Failed to initialize localizer: %v", err)
+	}
+
+	// Несуществующий ключ не должен возвращаться пользователю как-is
+	got := GlobalLocalizer.Localize(RU, "nonexistent.key", nil)
+	if got == "nonexistent.key" {
+		t.Error("Localize() returned raw key for untranslated key, expected fallback message")
+	}
+	if got == "" {
+		t.Error("Localize() returned empty string for untranslated key")
+	}
+}
+
+func TestLocalizeAllSupportedKeys(t *testing.T) {
+	err := InitLocalizer()
+	if err != nil {
+		t.Fatalf("Failed to initialize localizer: %v", err)
+	}
+
+	keys := []string{
+		"cartridge.registration.success",
+		"operation.send_to_refill.error",
+		"operation.receive_from_refill.error",
+		"operation.retire.error",
+		"auth.invalid_password",
+		"auth.token_expired",
+		"auth.unauthorized",
+		"auth.permission_denied",
+		"export.refills.success",
+		"export.history.error",
+		"act.generate.empty",
+		"act.generate.success",
+		"act.generate.error",
+		"cli.flag.db_path",
+		"cli.flag.version",
+	}
+
+	for _, lang := range []Language{RU, EN} {
+		for _, key := range keys {
+			got := GlobalLocalizer.Localize(lang, key, nil)
+			if got == key {
+				t.Errorf("Localize(%s, %s) returned raw key", lang, key)
+			}
+			if got == "" {
+				t.Errorf("Localize(%s, %s) returned empty string", lang, key)
+			}
+		}
+	}
+}
+
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && (s == substr || len(s) > len(substr) && findSubstring(s, substr))
 }

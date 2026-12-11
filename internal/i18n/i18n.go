@@ -59,17 +59,21 @@ func (l *Localizer) loadBundle(path string, tag language.Tag) (*i18n.Bundle, err
 	return bundle, nil
 }
 
+// defaultFallbackMessage используется когда перевод ключа не найден ни в одном языке.
+// Исходный ключ пользователю не возвращается.
+const defaultFallbackMessage = "translation_not_available"
+
 // Localize возвращает локализованную строку
 func (l *Localizer) Localize(lang Language, key string, templateData interface{}) string {
 	l.mu.RLock()
 	localizer, ok := l.bundles[lang]
 	if !ok {
-		localizer = l.bundles[EN] // Fallback на английский
+		localizer = l.bundles[RU] // Fallback на русский для неизвестной локали
 	}
 	l.mu.RUnlock()
 
 	if localizer == nil {
-		return key // Если ничего не загружено, возвращаем ключ
+		return defaultFallbackMessage
 	}
 
 	msg, err := localizer.Localize(&i18n.LocalizeConfig{
@@ -77,7 +81,17 @@ func (l *Localizer) Localize(lang Language, key string, templateData interface{}
 		TemplateData: templateData,
 	})
 	if err != nil {
-		return key // Если ошибка, возвращаем ключ
+		// Пробуем fallback на язык по умолчанию (русский)
+		if ruLocalizer, ok := l.bundles[RU]; ok && lang != RU {
+			msg, err = ruLocalizer.Localize(&i18n.LocalizeConfig{
+				MessageID:    key,
+				TemplateData: templateData,
+			})
+			if err == nil {
+				return msg
+			}
+		}
+		return defaultFallbackMessage
 	}
 
 	return msg

@@ -1,6 +1,10 @@
 import React from 'react'
+import { useTranslation } from 'react-i18next'
+import { TRANSACTION_TYPE_META } from '../constants/operations'
+import { getCurrentLocale } from '../i18n'
+import { formatDateTime } from '../utils/format'
 
-interface Transaction {
+export interface HistoryTransaction {
   id: string
   cartridgeId: string
   type: string
@@ -10,15 +14,8 @@ interface Transaction {
 
 interface HistoryModalProps {
   cartridgeId: string
-  transactions: Transaction[]
+  transactions: HistoryTransaction[]
   onClose: () => void
-}
-
-const typeLabels: Record<string, { label: string; icon: string }> = {
-  OPERATION_TYPE_REGISTRATION: { label: 'Регистрация', icon: '📝' },
-  OPERATION_TYPE_SEND_TO_REFILL: { label: 'Отправка на заправку', icon: '🔄' },
-  OPERATION_TYPE_RECEIVE_FROM_REFILL: { label: 'Прием с заправки', icon: '✅' },
-  OPERATION_TYPE_RETIREMENT: { label: 'Утилизация', icon: '🗑️' },
 }
 
 export const HistoryModal: React.FC<HistoryModalProps> = ({
@@ -26,6 +23,9 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
   transactions,
   onClose,
 }) => {
+  const { t } = useTranslation()
+  const locale = getCurrentLocale()
+
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto">
       <div className="flex items-center justify-center min-h-screen px-4 pt-4 pb-20 text-center sm:block sm:p-0">
@@ -34,7 +34,7 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
         <div className="inline-block w-full max-w-2xl my-8 overflow-hidden text-left align-middle transition-all transform bg-white shadow-xl rounded-lg">
           <div className="flex justify-between items-center px-6 py-4 border-b">
             <h3 className="text-lg font-medium text-gray-900">
-              История картриджа: {cartridgeId}
+              {t('historyModal.title', { id: cartridgeId })}
             </h3>
             <button
               onClick={onClose}
@@ -48,23 +48,24 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
 
           <div className="px-6 py-4 max-h-96 overflow-y-auto">
             {transactions.length === 0 ? (
-              <p className="text-gray-500 text-center py-4">История пуста</p>
+              <p className="text-gray-500 text-center py-4">{t('historyModal.empty')}</p>
             ) : (
               <div className="space-y-3">
                 {transactions.map((tx) => {
-                  const config = typeLabels[tx.type] || { label: tx.type, icon: '📄' }
-                  const date = new Date(tx.timestamp)
+                  const meta = TRANSACTION_TYPE_META[tx.type]
+                  const label = meta ? t(meta.labelKey) : tx.type
+                  const icon = meta ? meta.icon : '📄'
                   return (
                     <div
                       key={tx.id}
                       className="flex items-start space-x-3 p-3 bg-gray-50 rounded-md"
                     >
-                      <span className="text-xl">{config.icon}</span>
+                      <span className="text-xl">{icon}</span>
                       <div className="flex-1">
                         <div className="flex justify-between">
-                          <p className="font-medium text-gray-900">{config.label}</p>
+                          <p className="font-medium text-gray-900">{label}</p>
                           <p className="text-sm text-gray-500">
-                            {date.toLocaleDateString('ru-RU')} {date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}
+                            {formatDateTime(tx.timestamp, locale)}
                           </p>
                         </div>
                         {tx.comment && (
@@ -83,7 +84,7 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
               onClick={onClose}
               className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
             >
-              Закрыть
+              {t('common.close')}
             </button>
           </div>
         </div>

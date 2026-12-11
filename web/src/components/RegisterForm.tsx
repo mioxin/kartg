@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { useForm } from 'react-hook-form'
+import { useTranslation } from 'react-i18next'
 import { modelApi, ModelItem } from '../api/api'
 
 interface RegisterFormProps {
@@ -14,12 +15,19 @@ interface FormData {
 }
 
 export const RegisterForm: React.FC<RegisterFormProps> = ({ onSubmit, onCancel, disabled }) => {
-  const { register, handleSubmit, formState: { errors, isSubmitting }, setValue, watch } = useForm<FormData>({
+  const { t, i18n } = useTranslation()
+  const { register, handleSubmit, formState: { errors, isSubmitting }, setValue, watch, trigger } = useForm<FormData>({
     defaultValues: {
       id: '',
       model: '',
     },
   })
+
+  useEffect(() => {
+    if (Object.keys(errors).length > 0) {
+      void trigger()
+    }
+  }, [i18n.resolvedLanguage, errors, trigger])
 
   const [models, setModels] = useState<ModelItem[]>([])
   const [showSuggestions, setShowSuggestions] = useState(false)
@@ -98,27 +106,27 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSubmit, onCancel, 
       <div className="space-y-4">
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">
-            ID картриджа (серийный номер) *
+            {t('registerForm.idLabel')}
           </label>
           <input
             type="text"
             {...register('id', {
-              required: 'ID обязателен',
+              required: t('registerForm.idRequired'),
               minLength: {
                 value: 3,
-                message: 'Минимальная длина ID - 3 символа',
+                message: t('registerForm.idMinLength'),
               },
               maxLength: {
                 value: 100,
-                message: 'Максимальная длина ID - 100 символов',
+                message: t('registerForm.idMaxLength'),
               },
               pattern: {
                 value: /^[a-zA-Z0-9\-_]+$/,
-                message: 'ID может содержать только буквы, цифры, дефис и подчеркивание',
+                message: t('registerForm.idPattern'),
               },
             })}
             className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            placeholder="Например: CART-001"
+            placeholder={t('registerForm.idPlaceholder')}
             autoComplete="off"
           />
           {errors.id && <p className="mt-1 text-sm text-red-600">{errors.id.message}</p>}
@@ -126,19 +134,19 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSubmit, onCancel, 
 
         <div className="relative">
           <label className="block text-sm font-medium text-gray-700 mb-1">
-            Модель *
+            {t('registerForm.modelLabel')}
           </label>
           <input
             type="text"
             {...register('model', {
-              required: 'Модель обязательна',
+              required: t('registerForm.modelRequired'),
               minLength: {
                 value: 2,
-                message: 'Минимальная длина модели - 2 символа',
+                message: t('registerForm.modelMinLength'),
               },
               maxLength: {
                 value: 200,
-                message: 'Максимальная длина модели - 200 символов',
+                message: t('registerForm.modelMaxLength'),
               },
             })}
             ref={(e) => {
@@ -149,7 +157,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSubmit, onCancel, 
             onChange={(e) => handleModelChange(e.target.value)}
             onFocus={handleModelFocus}
             className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            placeholder="Начните вводить название модели..."
+            placeholder={t('registerForm.modelPlaceholder')}
             autoComplete="off"
           />
           {errors.model && <p className="mt-1 text-sm text-red-600">{errors.model.message}</p>}
@@ -168,7 +176,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSubmit, onCancel, 
                 >
                   <span className="text-gray-900">{model.name}</span>
                   <span className="text-xs text-gray-500">
-                    {model.usageCount} шт.
+                    {t('common.pcs', { count: model.usageCount })}
                   </span>
                 </li>
               ))}
@@ -177,7 +185,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSubmit, onCancel, 
 
           {showSuggestions && filteredModels.length === 0 && searchQuery && (
             <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-md shadow-lg px-4 py-2 text-sm text-gray-500">
-              Нет совпадений. Введите новое название модели.
+              {t('registerForm.noModelMatches')}
             </div>
           )}
         </div>
@@ -188,14 +196,14 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSubmit, onCancel, 
             onClick={onCancel}
             className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
           >
-            Отмена
+            {t('common.cancel')}
           </button>
           <button
             type="submit"
             disabled={disabled || isSubmitting}
             className="px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md hover:bg-blue-700 disabled:opacity-50"
           >
-            {isSubmitting ? 'Регистрация...' : 'Зарегистрировать'}
+            {isSubmitting ? t('registerForm.submitting') : t('registerForm.submit')}
           </button>
         </div>
       </div>

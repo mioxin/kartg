@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { Cartridge, cartridgeApi, operationApi, analyticsApi } from '../api/api'
+import { Cartridge, cartridgeApi, operationApi, analyticsApi, getApiErrorMessage } from '../api/api'
+import i18n from '../i18n'
 
 export interface Toast {
   id: string
@@ -71,9 +72,10 @@ export const useCartridgeStore = create<CartridgeState>((set, get) => ({
     try {
       const data = await cartridgeApi.list(page, pageSize, search, status)
       set({ cartridges: data.cartridges, totalCount: data.totalCount, loading: false })
-    } catch (err: any) {
-      set({ error: err.message || 'Ошибка при загрузке картриджей', loading: false })
-      get().addToast(err.message || 'Ошибка при загрузке картриджей', 'error')
+    } catch (err: unknown) {
+      const message = getApiErrorMessage(err, i18n.t('errors.fetchCartridges'))
+      set({ error: message, loading: false })
+      get().addToast(message, 'error')
     }
   },
 
@@ -86,12 +88,12 @@ export const useCartridgeStore = create<CartridgeState>((set, get) => ({
     try {
       const cartridge = await cartridgeApi.register(id, model)
       set({ loading: false })
-      get().addToast(`Картридж ${id} успешно зарегистрирован`, 'success')
+      get().addToast(i18n.t('toasts.cartridgeRegistered', { id }), 'success')
       // Обновляем список
       get().fetchCartridges(1, 50, '', '')
       return cartridge
-    } catch (err: any) {
-      const message = err.message || 'Ошибка при регистрации'
+    } catch (err: unknown) {
+      const message = getApiErrorMessage(err, i18n.t('errors.registerCartridge'))
       set({ error: message, loading: false })
       get().addToast(message, 'error')
       throw err
@@ -103,11 +105,11 @@ export const useCartridgeStore = create<CartridgeState>((set, get) => ({
     try {
       const cartridge = await operationApi.sendToRefill(cartridgeId, comment)
       set({ loading: false })
-      get().addToast(`Картридж ${cartridgeId} отправлен на заправку`, 'success')
+      get().addToast(i18n.t('toasts.sentToRefill', { id: cartridgeId }), 'success')
       get().fetchCartridges(1, 50, '', '')
       return cartridge
-    } catch (err: any) {
-      const message = err.message || 'Ошибка при отправке на заправку'
+    } catch (err: unknown) {
+      const message = getApiErrorMessage(err, i18n.t('errors.sendToRefill'))
       set({ error: message, loading: false })
       get().addToast(message, 'error')
       throw err
@@ -119,11 +121,14 @@ export const useCartridgeStore = create<CartridgeState>((set, get) => ({
     try {
       const cartridge = await operationApi.receiveFromRefill(cartridgeId, comment)
       set({ loading: false })
-      get().addToast(`Картридж ${cartridgeId} принят с заправки (всего заправок: ${cartridge.totalRefills})`, 'success')
+      get().addToast(
+        i18n.t('toasts.receivedFromRefill', { id: cartridgeId, count: cartridge.totalRefills }),
+        'success'
+      )
       get().fetchCartridges(1, 50, '', '')
       return cartridge
-    } catch (err: any) {
-      const message = err.message || 'Ошибка при приеме с заправки'
+    } catch (err: unknown) {
+      const message = getApiErrorMessage(err, i18n.t('errors.receiveFromRefill'))
       set({ error: message, loading: false })
       get().addToast(message, 'error')
       throw err
@@ -135,14 +140,14 @@ export const useCartridgeStore = create<CartridgeState>((set, get) => ({
     try {
       const cartridge = await operationApi.retire(cartridgeId, comment)
       set({ loading: false })
-      get().addToast(`Картридж ${cartridgeId} утилизирован`, 'success')
+      get().addToast(i18n.t('toasts.cartridgeRetired', { id: cartridgeId }), 'success')
       await Promise.all([
         get().fetchCartridges(1, 1000, '', ''),
         get().fetchGlobalStats(),
       ])
       return cartridge
-    } catch (err: any) {
-      const message = err.message || 'Ошибка при утилизации'
+    } catch (err: unknown) {
+      const message = getApiErrorMessage(err, i18n.t('errors.retireCartridge'))
       set({ error: message, loading: false })
       get().addToast(message, 'error')
       throw err

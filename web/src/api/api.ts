@@ -1,4 +1,6 @@
 import axios from 'axios'
+import i18n, { getCurrentLocale } from '../i18n'
+import { useAuthStore } from '../store/authStore'
 
 const API_BASE_URL = '/api/v1'
 
@@ -18,14 +20,14 @@ export const getApiErrorMessage = (error: unknown, fallback: string): string => 
   return error instanceof Error && error.message ? error.message : fallback
 }
 
-import { useAuthStore } from '../store/authStore'
-
 const requestSessionRevisions = new WeakMap<object, number>()
 
 // Bearer header support is kept for non-browser API clients; browser requests use HttpOnly cookie.
 api.interceptors.request.use(
   (config) => {
     requestSessionRevisions.set(config, useAuthStore.getState().sessionRevision)
+    config.headers = config.headers ?? {}
+    config.headers['Accept-Language'] = getCurrentLocale()
     return config
   },
   (error) => Promise.reject(error)
@@ -224,7 +226,7 @@ export const authApi = {
   changePassword: async (oldPassword: string, newPassword: string): Promise<LoginResponse> => {
     const response = await api.post('/auth/change-password', { old_password: oldPassword, new_password: newPassword })
     if (response.data?.success !== true) {
-      throw new Error(response.data?.message || 'Не удалось изменить пароль')
+      throw new Error(response.data?.message || i18n.t('auth.changeErrorFallback'))
     }
     return response.data
   },
