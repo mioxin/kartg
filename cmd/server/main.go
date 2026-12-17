@@ -26,6 +26,7 @@ import (
 	"github.com/mioxin/kartg/internal/database"
 	"github.com/mioxin/kartg/internal/gateway"
 	"github.com/mioxin/kartg/internal/i18n"
+	"github.com/mioxin/kartg/internal/metrics"
 	"github.com/mioxin/kartg/internal/models"
 	"github.com/mioxin/kartg/internal/service"
 )
@@ -250,10 +251,11 @@ func createDefaultUser(db *gorm.DB) error {
 }
 
 // initDatabase инициализирует подключение к базе данных и выполняет миграцию
-func initDatabase(cfg *Config) (*gorm.DB, error) {
+func initDatabase(cfg *Config, m *metrics.Metrics) (*gorm.DB, error) {
 	db, err := database.New(database.Config{
 		DBPath:   cfg.DBPath,
 		LogLevel: cfg.LogLevel,
+		Metrics:  m,
 	})
 	if err != nil {
 		return nil, err
@@ -283,7 +285,7 @@ func initDefaultUsers(db *gorm.DB, adminPassword string) error {
 }
 
 // runServers запускает gRPC и HTTP серверы
-func runServers(ctx context.Context, cfg *Config, db *gorm.DB) (<-chan error, <-chan error, func(), error) {
+func runServers(ctx context.Context, cfg *Config, db *gorm.DB, m *metrics.Metrics) (<-chan error, <-chan error, func(), error) {
 	// Создаем сервис авторизации с безопасным JWT secret
 	authService := service.NewAuthServiceServer(service.AuthConfig{
 		DB:         db,
@@ -297,9 +299,13 @@ func runServers(ctx context.Context, cfg *Config, db *gorm.DB) (<-chan error, <-
 	// Создаем gRPC сервер с interceptors и keepalive
 	grpcServer := grpc.NewServer(
 		grpc.ChainUnaryInterceptor(
+			metrics.ServerUnaryInterceptor(),
 			service.LoggingInterceptor,
 			service.AuthInterceptor([]byte(cfg.JWTSecret), db),
 			service.RecoveryInterceptor,
+		),
+		grpc.ChainStreamInterceptor(
+			metrics.ServerStreamInterceptor(),
 		),
 		grpc.KeepaliveParams(keepalive.ServerParameters{
 			Time:    30 * time.Second, // Ping interval for idle connections
@@ -308,12 +314,14 @@ func runServers(ctx context.Context, cfg *Config, db *gorm.DB) (<-chan error, <-
 	)
 
 	// Регистрируем сервисы
-	proto.RegisterCartridgeServiceServer(grpcServer, service.NewCartridgeServiceServer(cartridgeRepo))
-	proto.RegisterOperationServiceServer(grpcServer, service.NewOperationServiceServer(db, cfg.Customer, cfg.Supplier))
-	proto.RegisterAnalyticsServiceServer(grpcServer, service.NewAnalyticsServiceServer(db))
+	proto.RegisterCartridgeServiceServer(grpcServer, service.NewCartridgeServiceServer(cartridgeRepo, m))
+	proto.RegisterOperationServiceServer(grpcServer, service.NewOperationServiceServer(db, cfg.Customer, cfg.Supplier, m))
+	proto.RegisterAnalyticsServiceServer(grpcServer, service.NewAnalyticsServiceServer(db, m))
 	proto.RegisterHealthServiceServer(grpcServer, service.NewHealthServiceServer())
 	proto.RegisterAuthServiceServer(grpcServer, authService)
 	proto.RegisterModelServiceServer(grpcServer, service.NewModelServiceServer(db))
+
+	m.InitializeGRPCMetrics(grpcServer)
 
 	// Включаем reflection только для отладки (не в production)
 	if os.Getenv("KARTG_ENV") != "production" {
@@ -470,8 +478,11 @@ func main() {
 		"http_port", cfg.HTTPPort,
 		"log_level", cfg.LogLevel)
 
+	// Создаем метрики до инициализации БД
+	m := metrics.NewMetrics()
+
 	// Инициализация базы данных
-	db, err := initDatabase(cfg)
+	db, err := initDatabase(cfg, m)
 	if err != nil {
 		log.Fatalf("Не удалось подключиться к базе данных: %v", err)
 	}
@@ -486,7 +497,7 @@ func main() {
 	defer cancel()
 
 	// Запуск серверов
-	grpcErr, httpErr, shutdown, err := runServers(ctx, cfg, db)
+	grpcErr, httpErr, shutdown, err := runServers(ctx, cfg, db, m)
 	if err != nil {
 		log.Fatalf("Ошибка запуска серверов: %v", err)
 	}

@@ -73,3 +73,12 @@ terminationGracePeriodSeconds: 35
 
 networkPolicy:
   enabled: false
+
+monitoring:
+  enabled: false
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    labels: {}
+    annotations: {}

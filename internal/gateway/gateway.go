@@ -27,6 +27,7 @@ import (
 
 	"github.com/mioxin/kartg/api/proto"
 	"github.com/mioxin/kartg/internal/i18n"
+	"github.com/mioxin/kartg/internal/metrics"
 )
 
 // Config содержит конфигурацию для gateway
@@ -36,6 +37,7 @@ type Config struct {
 	WebRoot             string
 	TrustedIngressPeers []string
 	ReadinessCheck      func() error
+	Metrics             *metrics.Metrics
 }
 
 // Gateway представляет HTTP gateway сервер
@@ -93,6 +95,10 @@ func (p *ClientPool) Close() error {
 func NewGateway(ctx context.Context, cfg Config) (*Gateway, error) {
 	logger := slog.Default()
 
+	if cfg.Metrics == nil {
+		cfg.Metrics = metrics.NewMetrics()
+	}
+
 	pool, err := NewClientPool(ctx, cfg.GRPCAddress)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create client pool: %w", err)
@@ -117,6 +123,7 @@ func NewGateway(ctx context.Context, cfg Config) (*Gateway, error) {
 	baseHandler := i18n.LanguageMiddleware(withCORS(withCSRFProtection(withLoginCookie(withAuthMetadata(g.mux, g.config.TrustedIngressPeers...), g.config.TrustedIngressPeers...), g.config.TrustedIngressPeers...)))
 	baseHandler = withHealthEndpoints(baseHandler, g.config.ReadinessCheck)
 	baseHandler = withStaticFiles(baseHandler, g.config.WebRoot)
+	baseHandler = metrics.InstrumentHandler(baseHandler)
 	g.handler = baseHandler
 
 	return g, nil
@@ -124,6 +131,16 @@ func NewGateway(ctx context.Context, cfg Config) (*Gateway, error) {
 
 // registerHandlers регистрирует все HTTP handlers
 func (g *Gateway) registerHandlers(ctx context.Context) error {
+	metricsHandler := metrics.MetricsHandler()
+	if g.config.Metrics != nil {
+		metricsHandler = g.config.Metrics.HTTPHandler()
+	}
+	if err := g.mux.HandlePath("GET", "/metrics", func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+		metricsHandler.ServeHTTP(w, r)
+	}); err != nil {
+		return fmt.Errorf("register metrics handler: %w", err)
+	}
+
 	// Регистрируем handlers для gRPC сервисов
 	handlers := []struct {
 		name     string
@@ -669,7 +686,7 @@ func withStaticFiles(next http.Handler, webRoot string) http.Handler {
 	fileServer := http.FileServer(http.Dir(absoluteWebRoot))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		pathValue := r.URL.Path
-		if strings.HasPrefix(pathValue, "/api/") || strings.HasPrefix(pathValue, "/v1/") || strings.HasPrefix(pathValue, "/swagger") || pathValue == "/health" || pathValue == "/livez" || pathValue == "/readyz" || strings.HasPrefix(pathValue, "/kartg.") {
+		if strings.HasPrefix(pathValue, "/api/") || strings.HasPrefix(pathValue, "/v1/") || strings.HasPrefix(pathValue, "/swagger") || pathValue == "/health" || pathValue == "/livez" || pathValue == "/readyz" || pathValue == "/metrics" || strings.HasPrefix(pathValue, "/kartg.") {
 			next.ServeHTTP(w, r)
 			return
 		}

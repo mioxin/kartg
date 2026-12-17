@@ -23,6 +23,10 @@ spec:
       labels:
         app.kubernetes.io/name: {{ include "kartg.name" . }}
         app.kubernetes.io/instance: {{ .Release.Name }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "{{ .Values.config.httpPort }}"
+        prometheus.io/path: "/metrics"
     spec:
       serviceAccountName: {{ include "kartg.fullname" . }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}

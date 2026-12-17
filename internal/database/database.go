@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/mioxin/kartg/internal/metrics"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -13,6 +14,7 @@ import (
 type Config struct {
 	DBPath  string
 	LogLevel string
+	Metrics *metrics.Metrics
 }
 
 // New создает новое подключение к SQLite с WAL режимом
@@ -38,6 +40,13 @@ func New(cfg Config) (*gorm.DB, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
+	}
+
+	// Регистрируем Prometheus плагин для метрик GORM
+	if cfg.Metrics != nil {
+		if err := cfg.Metrics.RegisterGORM(db); err != nil {
+			return nil, fmt.Errorf("failed to register GORM metrics: %w", err)
+		}
 	}
 
 	// Получаем SQL подключение для настройки
