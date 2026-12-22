@@ -24,7 +24,8 @@ WORKDIR /src/web
 COPY web/package*.json ./
 RUN npm ci
 COPY web/ ./
-RUN npm run build
+ARG VERSION=dev
+RUN VITE_APP_VERSION="$VERSION" npm run build
 
 FROM alpine:3.20
 WORKDIR /app

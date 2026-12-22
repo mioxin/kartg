@@ -5,6 +5,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        VERSION: ${KARTG_VERSION:-dev}
     ports:
       - "${HTTP_PORT:-8080}:8080"
     volumes:
@@ -29,6 +31,8 @@ services:
   web:
     image: node:22-alpine
     working_dir: /app/web
+    environment:
+      VITE_APP_VERSION: ${KARTG_VERSION:-dev}
     volumes:
       - ./web:/app/web
     ports:
