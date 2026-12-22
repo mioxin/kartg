@@ -331,7 +331,6 @@ func (s *CartridgeServiceServer) RegisterCartridge(ctx context.Context, req *pro
 
 	cartridge, err := s.repo.Register(req.Id, req.Model)
 	if err != nil {
-		s.metrics.RecordCartridgeOperation("registration", "failed")
 		return nil, err
 	}
 
@@ -449,25 +448,25 @@ func (s *OperationServiceServer) SendToRefill(ctx context.Context, req *proto.Se
 
 	// Проверяем отмену контекста
 	if err := ctx.Err(); err != nil {
-		s.metrics.RecordCartridgeOperation("SendToRefill", "failed")
+		s.metrics.RecordCartridgeOperation(metrics.OperationSendToRefill, metrics.OpStatusFailed)
 		return nil, status.Error(codes.DeadlineExceeded, "запрос отменён")
 	}
 
 	// Валидация комментария
 	if len(req.Comment) > 500 {
-		s.metrics.RecordCartridgeOperation("SendToRefill", "failed")
+		s.metrics.RecordCartridgeOperation(metrics.OperationSendToRefill, metrics.OpStatusFailed)
 		return nil, status.Error(codes.InvalidArgument, "error.comment_too_long")
 	}
 
 	cartridge, err := getCartridgeByID(s.db, req.CartridgeId)
 	if err != nil {
-		s.metrics.RecordCartridgeOperation("SendToRefill", "failed")
+		s.metrics.RecordCartridgeOperation(metrics.OperationSendToRefill, metrics.OpStatusFailed)
 		return nil, err
 	}
 
 	// Проверяем валидность перехода
 	if err := cartridge.CanSendToRefill(); err != nil {
-		s.metrics.RecordCartridgeOperation("SendToRefill", "failed")
+		s.metrics.RecordCartridgeOperation(metrics.OperationSendToRefill, metrics.OpStatusFailed)
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 
@@ -495,7 +494,6 @@ func (s *OperationServiceServer) SendToRefill(ctx context.Context, req *proto.Se
 	})
 
 	if err != nil {
-		s.metrics.RecordCartridgeOperation("SendToRefill", "failed")
 		if grpcStatus, ok := status.FromError(err); ok && grpcStatus.Code() == codes.FailedPrecondition {
 			return nil, err
 		}
@@ -503,8 +501,8 @@ func (s *OperationServiceServer) SendToRefill(ctx context.Context, req *proto.Se
 	}
 
 	cartridge.Status = models.CartridgeStatusRefilling
-	s.metrics.RecordCartridgeOperation("SendToRefill", "success")
-	s.metrics.RecordCartridgeStateTransition("InUse", "Refilling")
+	s.metrics.RecordCartridgeOperation(metrics.OperationSendToRefill, metrics.OpStatusSuccess)
+	s.metrics.RecordCartridgeStateTransition(metrics.StatusInUse, metrics.StatusRefilling)
 	return toProtoCartridge(cartridge), nil
 }
 
@@ -514,29 +512,29 @@ func (s *OperationServiceServer) ReceiveFromRefill(ctx context.Context, req *pro
 
 	// Проверяем отмену контекста
 	if err := ctx.Err(); err != nil {
-		s.metrics.RecordCartridgeOperation("ReceiveFromRefill", "failed")
+		s.metrics.RecordCartridgeOperation(metrics.OperationReceiveFromRefill, metrics.OpStatusFailed)
 		return nil, status.Error(codes.DeadlineExceeded, "запрос отменён")
 	}
 
 	// Валидация комментария
 	if len(req.Comment) > 500 {
-		s.metrics.RecordCartridgeOperation("ReceiveFromRefill", "failed")
+		s.metrics.RecordCartridgeOperation(metrics.OperationReceiveFromRefill, metrics.OpStatusFailed)
 		return nil, status.Error(codes.InvalidArgument, "error.comment_too_long")
 	}
 
 	cartridge, err := getCartridgeByID(s.db, req.CartridgeId)
 	if err != nil {
-		s.metrics.RecordCartridgeOperation("ReceiveFromRefill", "failed")
+		s.metrics.RecordCartridgeOperation(metrics.OperationReceiveFromRefill, metrics.OpStatusFailed)
 		return nil, err
 	}
 
 	// Проверяем валидность перехода
 	if err := cartridge.CanReceiveFromRefill(); err != nil {
-		s.metrics.RecordCartridgeOperation("ReceiveFromRefill", "failed")
+		s.metrics.RecordCartridgeOperation(metrics.OperationReceiveFromRefill, metrics.OpStatusFailed)
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 
-	// Транзакция БД
+	var duration time.Duration
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Обновляем статус и инкрементируем счетчик заправок
 		updates := map[string]interface{}{
@@ -555,30 +553,37 @@ func (s *OperationServiceServer) ReceiveFromRefill(ctx context.Context, req *pro
 			Timestamp:   time.Now().UTC(),
 			Comment:     req.Comment,
 		}
-		return tx.Create(&transaction).Error
+		if err := tx.Create(&transaction).Error; err != nil {
+			return err
+		}
+		// После записи SQLite удерживает блокировку до commit. Следующий цикл
+		// ещё не начался, а предыдущий приём исключает повторный учёт отправки.
+		var previous models.Transaction
+		if err := tx.Where("cartridge_id = ? AND id <> ? AND type IN ?", cartridge.ID, transaction.ID,
+			[]models.OperationType{models.OperationTypeSendToRefill, models.OperationTypeReceiveFromRefill}).
+			Order("timestamp DESC, rowid DESC").Take(&previous).Error; err == nil && previous.Type == models.OperationTypeSendToRefill {
+			duration = transaction.Timestamp.Sub(previous.Timestamp)
+		}
+		return nil
 	})
 
 	if err != nil {
-		s.metrics.RecordCartridgeOperation("ReceiveFromRefill", "failed")
 		return nil, status.Error(codes.Internal, "error.receive_failed")
+	}
+
+	s.metrics.RecordCartridgeRefill()
+	s.metrics.RecordCartridgeOperation(metrics.OperationReceiveFromRefill, metrics.OpStatusSuccess)
+	s.metrics.RecordCartridgeStateTransition(metrics.StatusRefilling, metrics.StatusInUse)
+	if duration > 0 {
+		s.metrics.RecordCartridgeRefillDuration(duration.Seconds())
 	}
 
 	// Перечитываем картридж для получения актуального счетчика
 	var updatedCartridge models.Cartridge
 	if err := s.db.WithContext(ctx).First(&updatedCartridge, "id = ?", req.CartridgeId).Error; err != nil {
-		s.metrics.RecordCartridgeOperation("ReceiveFromRefill", "failed")
 		return nil, status.Error(codes.Internal, "error.internal")
 	}
 
-	s.metrics.RecordCartridgeRefill()
-	s.metrics.RecordCartridgeOperation("ReceiveFromRefill", "success")
-	s.metrics.RecordCartridgeStateTransition("Refilling", "InUse")
-	var latestSendToRefill models.Transaction
-	if err := s.db.WithContext(ctx).Where("cartridge_id = ? AND type = ?", req.CartridgeId, models.OperationTypeSendToRefill).Order("timestamp DESC").First(&latestSendToRefill).Error; err == nil {
-		if duration := time.Since(latestSendToRefill.Timestamp); duration > 0 {
-			s.metrics.RecordCartridgeRefillDuration(updatedCartridge.Model, duration.Seconds())
-		}
-	}
 	return toProtoCartridge(&updatedCartridge), nil
 }
 
@@ -588,27 +593,30 @@ func (s *OperationServiceServer) RetireCartridge(ctx context.Context, req *proto
 
 	// Проверяем отмену контекста
 	if err := ctx.Err(); err != nil {
-		s.metrics.RecordCartridgeOperation("Retirement", "failed")
+		s.metrics.RecordCartridgeOperation(metrics.OperationRetirement, metrics.OpStatusFailed)
 		return nil, status.Error(codes.DeadlineExceeded, "запрос отменён")
 	}
 
 	// Валидация комментария
 	if len(req.Comment) > 500 {
-		s.metrics.RecordCartridgeOperation("Retirement", "failed")
+		s.metrics.RecordCartridgeOperation(metrics.OperationRetirement, metrics.OpStatusFailed)
 		return nil, status.Error(codes.InvalidArgument, "error.comment_too_long")
 	}
 
 	cartridge, err := getCartridgeByID(s.db, req.CartridgeId)
 	if err != nil {
-		s.metrics.RecordCartridgeOperation("Retirement", "failed")
+		s.metrics.RecordCartridgeOperation(metrics.OperationRetirement, metrics.OpStatusFailed)
 		return nil, err
 	}
 
-	oldStatus := string(cartridge.Status)
+	oldStatus := metrics.StatusInUse
+	if cartridge.Status == models.CartridgeStatusRefilling {
+		oldStatus = metrics.StatusRefilling
+	}
 
 	// Проверяем валидность перехода
 	if err := cartridge.CanRetire(); err != nil {
-		s.metrics.RecordCartridgeOperation("Retirement", "failed")
+		s.metrics.RecordCartridgeOperation(metrics.OperationRetirement, metrics.OpStatusFailed)
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 
@@ -637,14 +645,13 @@ func (s *OperationServiceServer) RetireCartridge(ctx context.Context, req *proto
 	})
 
 	if err != nil {
-		s.metrics.RecordCartridgeOperation("Retirement", "failed")
 		return nil, status.Error(codes.Internal, "error.retire_failed")
 	}
 
 	cartridge.Status = models.CartridgeStatusRetired
 	cartridge.RetiredAt = &now
-	s.metrics.RecordCartridgeOperation("Retirement", "success")
-	s.metrics.RecordCartridgeStateTransition(oldStatus, "Retired")
+	s.metrics.RecordCartridgeOperation(metrics.OperationRetirement, metrics.OpStatusSuccess)
+	s.metrics.RecordCartridgeStateTransition(oldStatus, metrics.StatusRetired)
 	return toProtoCartridge(cartridge), nil
 }
 
@@ -741,16 +748,12 @@ func toProtoOperationType(t models.OperationType) proto.OperationType {
 // AnalyticsServiceServer реализует сервис аналитики
 type AnalyticsServiceServer struct {
 	proto.UnimplementedAnalyticsServiceServer
-	db      *gorm.DB
-	metrics *metrics.Metrics
+	db *gorm.DB
 }
 
 // NewAnalyticsServiceServer создает новый сервис аналитики
-func NewAnalyticsServiceServer(db *gorm.DB, m *metrics.Metrics) *AnalyticsServiceServer {
-	if m == nil {
-		m = metrics.NewMetrics()
-	}
-	return &AnalyticsServiceServer{db: db, metrics: m}
+func NewAnalyticsServiceServer(db *gorm.DB, _ *metrics.Metrics) *AnalyticsServiceServer {
+	return &AnalyticsServiceServer{db: db}
 }
 
 // GetRefillsStats возвращает статистику заправок за период
@@ -842,10 +845,6 @@ func (s *AnalyticsServiceServer) GetGlobalStats(ctx context.Context, req *proto.
 	if !ok {
 		return nil, status.Error(codes.OutOfRange, "error.out_of_range")
 	}
-
-	s.metrics.RecordCartridgeStatus("in_use", float64(inUse))
-	s.metrics.RecordCartridgeStatus("refilling", float64(refilling))
-	s.metrics.RecordCartridgeStatus("retired", float64(retired))
 
 	return &proto.GlobalStatsResponse{
 		TotalCartridges:     totalCartridges32,

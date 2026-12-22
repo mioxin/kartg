@@ -12,9 +12,9 @@ import (
 
 // Config содержит конфигурацию для подключения к БД
 type Config struct {
-	DBPath  string
+	DBPath   string
 	LogLevel string
-	Metrics *metrics.Metrics
+	Metrics  *metrics.Metrics
 }
 
 // New создает новое подключение к SQLite с WAL режимом
@@ -42,13 +42,6 @@ func New(cfg Config) (*gorm.DB, error) {
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
 	}
 
-	// Регистрируем Prometheus плагин для метрик GORM
-	if cfg.Metrics != nil {
-		if err := cfg.Metrics.RegisterGORM(db); err != nil {
-			return nil, fmt.Errorf("failed to register GORM metrics: %w", err)
-		}
-	}
-
 	// Получаем SQL подключение для настройки
 	sqlDB, err := db.DB()
 	if err != nil {
@@ -58,6 +51,13 @@ func New(cfg Config) (*gorm.DB, error) {
 	// Настройка пула подключений
 	sqlDB.SetMaxIdleConns(10)
 	sqlDB.SetMaxOpenConns(100)
+
+	if cfg.Metrics != nil {
+		if err := cfg.Metrics.RegisterDatabase(sqlDB); err != nil {
+			_ = sqlDB.Close()
+			return nil, fmt.Errorf("register database metrics: %w", err)
+		}
+	}
 
 	slog.Info("Подключение к базе данных установлено", "path", cfg.DBPath, "wal_mode", true)
 

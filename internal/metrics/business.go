@@ -4,18 +4,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-var (
-	CartridgesTotal = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
-			Namespace: Namespace,
-			Subsystem: "cartridge",
-			Name:      "total",
-			Help:      "Total number of cartridges by status",
-		},
-		[]string{"status"},
-	)
-
-	CartridgeRefillsTotal = prometheus.NewCounterVec(
+func (m *Metrics) initBusiness() {
+	m.CartridgeRefillsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: Namespace,
 			Subsystem: "cartridge",
@@ -25,7 +15,7 @@ var (
 		[]string{},
 	)
 
-	CartridgeOperationsTotal = prometheus.NewCounterVec(
+	m.CartridgeOperationsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: Namespace,
 			Subsystem: "cartridge",
@@ -35,7 +25,7 @@ var (
 		[]string{"operation_type", "status"},
 	)
 
-	CartridgeStateTransitionsTotal = prometheus.NewCounterVec(
+	m.CartridgeStateTransitionsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: Namespace,
 			Subsystem: "cartridge",
@@ -45,17 +35,7 @@ var (
 		[]string{"from_status", "to_status"},
 	)
 
-	CartridgeModelUsage = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
-			Namespace: Namespace,
-			Subsystem: "cartridge",
-			Name:      "model_usage",
-			Help:      "Number of cartridges per model",
-		},
-		[]string{"model"},
-	)
-
-	CartridgeRefillDuration = prometheus.NewHistogramVec(
+	m.CartridgeRefillDuration = prometheus.NewHistogramVec(
 		prometheus.HistogramOpts{
 			Namespace:                   Namespace,
 			Subsystem:                   "cartridge",
@@ -64,18 +44,13 @@ var (
 			Buckets:                     []float64{1, 5, 15, 30, 60, 300, 600, 1800, 3600, 86400, 604800},
 			NativeHistogramBucketFactor: NativeHistogramBucketFactor,
 		},
-		[]string{"model"},
+		nil,
 	)
-)
-
-func init() {
-	MustRegister(
-		CartridgesTotal,
-		CartridgeRefillsTotal,
-		CartridgeOperationsTotal,
-		CartridgeStateTransitionsTotal,
-		CartridgeModelUsage,
-		CartridgeRefillDuration,
+	m.Registry.MustRegister(
+		m.CartridgeRefillsTotal,
+		m.CartridgeOperationsTotal,
+		m.CartridgeStateTransitionsTotal,
+		m.CartridgeRefillDuration,
 	)
 }
 
@@ -97,86 +72,22 @@ const (
 	OpStatusFailed  = "failed"
 )
 
-func RecordCartridgeStatus(status string, count float64) {
-	CartridgesTotal.WithLabelValues(status).Set(count)
-}
-
-func RecordCartridgeRegistration() {
-	RecordCartridgeOperation(OperationRegistration, OpStatusSuccess)
-}
-
-func RecordCartridgeRefill() {
-	CartridgeRefillsTotal.WithLabelValues().Inc()
-}
-
-func RecordCartridgeOperation(operationType, status string) {
-	CartridgeOperationsTotal.WithLabelValues(operationType, status).Inc()
-}
-
-func RecordCartridgeStateTransition(fromStatus, toStatus string) {
-	CartridgeStateTransitionsTotal.WithLabelValues(fromStatus, toStatus).Inc()
-}
-
-func RecordCartridgeModelUsage(model string, count float64) {
-	CartridgeModelUsage.WithLabelValues(model).Set(count)
-}
-
-func RecordCartridgeRefillDuration(model string, durationSeconds float64) {
-	CartridgeRefillDuration.WithLabelValues(model).Observe(durationSeconds)
-}
-
 func (m *Metrics) RecordCartridgeRegistration() {
-	if m != nil && m.CartridgeOperationsTotal != nil {
-		m.CartridgeOperationsTotal.WithLabelValues(OperationRegistration, OpStatusSuccess).Inc()
-		return
-	}
-	RecordCartridgeRegistration()
+	m.CartridgeOperationsTotal.WithLabelValues(OperationRegistration, OpStatusSuccess).Inc()
 }
 
 func (m *Metrics) RecordCartridgeRefill() {
-	if m != nil && m.CartridgeRefillsTotal != nil {
-		m.CartridgeRefillsTotal.WithLabelValues().Inc()
-		return
-	}
-	RecordCartridgeRefill()
+	m.CartridgeRefillsTotal.WithLabelValues().Inc()
 }
 
 func (m *Metrics) RecordCartridgeOperation(operationType, status string) {
-	if m != nil && m.CartridgeOperationsTotal != nil {
-		m.CartridgeOperationsTotal.WithLabelValues(operationType, status).Inc()
-		return
-	}
-	RecordCartridgeOperation(operationType, status)
+	m.CartridgeOperationsTotal.WithLabelValues(operationType, status).Inc()
 }
 
 func (m *Metrics) RecordCartridgeStateTransition(fromStatus, toStatus string) {
-	if m != nil && m.CartridgeStateTransitionsTotal != nil {
-		m.CartridgeStateTransitionsTotal.WithLabelValues(fromStatus, toStatus).Inc()
-		return
-	}
-	RecordCartridgeStateTransition(fromStatus, toStatus)
+	m.CartridgeStateTransitionsTotal.WithLabelValues(fromStatus, toStatus).Inc()
 }
 
-func (m *Metrics) RecordCartridgeStatus(status string, count float64) {
-	if m != nil && m.CartridgesTotal != nil {
-		m.CartridgesTotal.WithLabelValues(status).Set(count)
-		return
-	}
-	RecordCartridgeStatus(status, count)
-}
-
-func (m *Metrics) RecordCartridgeModelUsage(model string, count float64) {
-	if m != nil && m.CartridgeModelUsage != nil {
-		m.CartridgeModelUsage.WithLabelValues(model).Set(count)
-		return
-	}
-	RecordCartridgeModelUsage(model, count)
-}
-
-func (m *Metrics) RecordCartridgeRefillDuration(model string, durationSeconds float64) {
-	if m != nil && m.CartridgeRefillDuration != nil {
-		m.CartridgeRefillDuration.WithLabelValues(model).Observe(durationSeconds)
-		return
-	}
-	RecordCartridgeRefillDuration(model, durationSeconds)
+func (m *Metrics) RecordCartridgeRefillDuration(durationSeconds float64) {
+	m.CartridgeRefillDuration.WithLabelValues().Observe(durationSeconds)
 }

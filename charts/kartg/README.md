@@ -58,3 +58,64 @@ spec:
 ```
 
 The image repository configured in the cluster must serve the published digest. Use an authenticated Flux source if the Git repository is private.
+
+## Prometheus monitoring
+
+The public Service and Ingress serve the application only. Choose one of these values files. The chart controls `METRICS_ADDR` directly, so leave it out of `env`.
+
+### Disabled (default)
+
+```yaml
+monitoring:
+  enabled: false
+```
+
+This sets `METRICS_ADDR` to an empty string and disables the listener, metrics Service, scrape annotations and ServiceMonitor, even if the nested switch is true. Application instrumentation still runs.
+
+### Pod annotations
+
+```yaml
+monitoring:
+  enabled: true
+  port: 9090
+  serviceMonitor:
+    enabled: false
+```
+
+Prometheus needs a Pod discovery job that honors the `prometheus.io/scrape`, `port` and `path` annotations. Keep only the metrics port when discovering multiple container ports. The nested switch defaults to false.
+
+### Prometheus Operator
+
+```yaml
+monitoring:
+  enabled: true
+  port: 9191
+  namespaceSelector:
+    kubernetes.io/metadata.name: monitoring
+  podSelector:
+    app.kubernetes.io/name: prometheus
+  serviceMonitor:
+    enabled: true
+    interval: 47s
+    scrapeTimeout: 13s
+    labels:
+      release: stack
+    annotations:
+      owner: ops
+```
+
+Install the ServiceMonitor CRD and Prometheus Operator first. Configure Prometheus to select the release namespace and the monitor's labels. The example assumes `release: stack`. Extra `labels` and `annotations` default to empty maps. The default interval is 30s and timeout is 10s. This mode omits Pod scrape annotations. The monitor selects the Service by application name, release instance and `app.kubernetes.io/component: metrics` in its own namespace.
+
+### Access and verification
+
+Both enabled modes bind `:<port>` and expose `GET /metrics` on a separate ClusterIP Service named `<fullname>-metrics`, port name `metrics`. The default port is 9090. Choose a port distinct from HTTP and gRPC. The endpoint has no authentication. Monitoring always renders an ingress NetworkPolicy. The collector must match **both** selectors shown above. Empty maps use those defaults and nonempty maps replace them. The public HTTP port remains accessible. With monitoring on, `networkPolicy.enabled` additionally restricts egress to DNS. With monitoring off, that switch alone controls the HTTP ingress and DNS egress policy.
+
+Use a CNI that enforces NetworkPolicy. Audit other policies selecting the same Pods because their allowed traffic is additive. From a matching Pod in the same cluster, request `http://kartg-kartg-metrics.<release-namespace>.svc:9191/metrics` for the Operator example and release `kartg`. Expect HTTP 200 and `go_sql_open_connections`. Repeat from an unmatched Pod and verify the connection fails. Check the public gateway returns 404 and Prometheus lists one healthy target. Local rendering cannot verify cluster connectivity.
+
+From the repository root, use Helm and Python with PyYAML to check all modes without a cluster.
+
+```bash
+python3 scripts/test-monitoring.py
+```
+
+See the [application migration notes](../../README.md#миграция-запросов-и-панелей) for metric names and Grafana filters.

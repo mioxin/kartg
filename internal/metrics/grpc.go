@@ -2,98 +2,70 @@ package metrics
 
 import (
 	"context"
+	"encoding/hex"
 
 	grpcprom "github.com/grpc-ecosystem/go-grpc-middleware/providers/prometheus"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
-	"google.golang.org/grpc/reflection"
-)
-
-var (
-	ServerMetrics *grpcprom.ServerMetrics
-	ClientMetrics *grpcprom.ClientMetrics
 )
 
 const traceIDLabel = "trace_id"
 
-func init() {
+func (m *Metrics) initGRPC() {
 	histogramOpts := []grpcprom.HistogramOption{
 		grpcprom.WithHistogramOpts(&prometheus.HistogramOpts{
 			NativeHistogramBucketFactor: NativeHistogramBucketFactor,
 		}),
 	}
 
-	ServerMetrics = grpcprom.NewServerMetrics(
+	m.ServerMetrics = grpcprom.NewServerMetrics(
 		grpcprom.WithServerHandlingTimeHistogram(histogramOpts...),
-		grpcprom.WithContextLabels(traceIDLabel),
 	)
 
-	ClientMetrics = grpcprom.NewClientMetrics(
+	m.ClientMetrics = grpcprom.NewClientMetrics(
 		grpcprom.WithClientHandlingTimeHistogram(histogramOpts...),
-		grpcprom.WithClientContextLabels(traceIDLabel),
 	)
 
-	MustRegister(ServerMetrics, ClientMetrics)
+	m.Registry.MustRegister(m.ServerMetrics, m.ClientMetrics)
 }
 
 func ExemplarFromContext(ctx context.Context) prometheus.Labels {
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		if traceIDs := md.Get("trace_id"); len(traceIDs) > 0 {
-			return prometheus.Labels{traceIDLabel: traceIDs[0]}
-		}
+	ids := metadata.ValueFromIncomingContext(ctx, traceIDLabel)
+	if len(ids) == 0 {
+		md, _ := metadata.FromOutgoingContext(ctx)
+		ids = md.Get(traceIDLabel)
 	}
-	if md, ok := metadata.FromOutgoingContext(ctx); ok {
-		if traceIDs := md.Get("trace_id"); len(traceIDs) > 0 {
-			return prometheus.Labels{traceIDLabel: traceIDs[0]}
-		}
+	// Принимаем только ненулевой 128-битный trace ID в шестнадцатеричной записи.
+	if len(ids) != 1 || len(ids[0]) != 32 || ids[0] == "00000000000000000000000000000000" {
+		return nil
 	}
-	return nil
+	if _, err := hex.DecodeString(ids[0]); err != nil {
+		return nil
+	}
+	return prometheus.Labels{traceIDLabel: ids[0]}
 }
 
-func LabelsFromContext(ctx context.Context) prometheus.Labels {
-	labels := prometheus.Labels{}
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		if traceIDs := md.Get("trace_id"); len(traceIDs) > 0 {
-			labels[traceIDLabel] = traceIDs[0]
-		}
-	}
-	if md, ok := metadata.FromOutgoingContext(ctx); ok {
-		if traceIDs := md.Get("trace_id"); len(traceIDs) > 0 {
-			labels[traceIDLabel] = traceIDs[0]
-		}
-	}
-	return labels
-}
-
-func ServerUnaryInterceptor() grpc.UnaryServerInterceptor {
-	return ServerMetrics.UnaryServerInterceptor(
+func (m *Metrics) ServerUnaryInterceptor() grpc.UnaryServerInterceptor {
+	return m.ServerMetrics.UnaryServerInterceptor(
 		grpcprom.WithExemplarFromContext(ExemplarFromContext),
-		grpcprom.WithLabelsFromContext(LabelsFromContext),
 	)
 }
 
-func ServerStreamInterceptor() grpc.StreamServerInterceptor {
-	return ServerMetrics.StreamServerInterceptor(
+func (m *Metrics) ServerStreamInterceptor() grpc.StreamServerInterceptor {
+	return m.ServerMetrics.StreamServerInterceptor(
 		grpcprom.WithExemplarFromContext(ExemplarFromContext),
-		grpcprom.WithLabelsFromContext(LabelsFromContext),
 	)
 }
 
-func ClientUnaryInterceptor() grpc.UnaryClientInterceptor {
-	return ClientMetrics.UnaryClientInterceptor(
+func (m *Metrics) ClientUnaryInterceptor() grpc.UnaryClientInterceptor {
+	return m.ClientMetrics.UnaryClientInterceptor(
 		grpcprom.WithExemplarFromContext(ExemplarFromContext),
-		grpcprom.WithLabelsFromContext(LabelsFromContext),
 	)
 }
 
-func ClientStreamInterceptor() grpc.StreamClientInterceptor {
-	return ClientMetrics.StreamClientInterceptor(
+func (m *Metrics) ClientStreamInterceptor() grpc.StreamClientInterceptor {
+	return m.ClientMetrics.StreamClientInterceptor(
 		grpcprom.WithExemplarFromContext(ExemplarFromContext),
-		grpcprom.WithLabelsFromContext(LabelsFromContext),
 	)
-}
-
-func InitializeMetrics(server reflection.ServiceInfoProvider) {
-	ServerMetrics.InitializeMetrics(server)
 }

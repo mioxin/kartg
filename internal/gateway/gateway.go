@@ -63,13 +63,19 @@ type ClientPool struct {
 	authClient      proto.AuthServiceClient
 }
 
-// NewClientPool создает пул gRPC клиентов
-func NewClientPool(ctx context.Context, grpcAddress string) (*ClientPool, error) {
-	// nolint:staticcheck // grpc.DialContext устарел, но будет поддерживаться в 1.x
-	conn, err := grpc.DialContext(ctx, grpcAddress,
+func clientDialOptions(m *metrics.Metrics) []grpc.DialOption {
+	return []grpc.DialOption{
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithDefaultCallOptions(grpc.WaitForReady(true)),
-	)
+		grpc.WithUnaryInterceptor(m.ClientUnaryInterceptor()),
+		grpc.WithStreamInterceptor(m.ClientStreamInterceptor()),
+	}
+}
+
+// NewClientPool создает пул gRPC клиентов
+func NewClientPool(ctx context.Context, grpcAddress string, m *metrics.Metrics) (*ClientPool, error) {
+	opts := append(clientDialOptions(m), grpc.WithDefaultCallOptions(grpc.WaitForReady(true)))
+	// nolint:staticcheck // grpc.DialContext устарел, но будет поддерживаться в 1.x
+	conn, err := grpc.DialContext(ctx, grpcAddress, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create gRPC connection: %w", err)
 	}
@@ -99,13 +105,13 @@ func NewGateway(ctx context.Context, cfg Config) (*Gateway, error) {
 		cfg.Metrics = metrics.NewMetrics()
 	}
 
-	pool, err := NewClientPool(ctx, cfg.GRPCAddress)
+	pool, err := NewClientPool(ctx, cfg.GRPCAddress, cfg.Metrics)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create client pool: %w", err)
 	}
 
 	g := &Gateway{
-		mux: runtime.NewServeMux(runtime.WithMetadata(func(ctx context.Context, r *http.Request) metadata.MD {
+		mux: runtime.NewServeMux(runtime.WithMiddlewares(withMetricRoute), runtime.WithMetadata(func(ctx context.Context, r *http.Request) metadata.MD {
 			return requestMetadata(r, cfg.TrustedIngressPeers...)
 		})),
 		clientPool: pool,
@@ -123,24 +129,23 @@ func NewGateway(ctx context.Context, cfg Config) (*Gateway, error) {
 	baseHandler := i18n.LanguageMiddleware(withCORS(withCSRFProtection(withLoginCookie(withAuthMetadata(g.mux, g.config.TrustedIngressPeers...), g.config.TrustedIngressPeers...), g.config.TrustedIngressPeers...)))
 	baseHandler = withHealthEndpoints(baseHandler, g.config.ReadinessCheck)
 	baseHandler = withStaticFiles(baseHandler, g.config.WebRoot)
-	baseHandler = metrics.InstrumentHandler(baseHandler)
+	baseHandler = cfg.Metrics.InstrumentHandler(baseHandler)
 	g.handler = baseHandler
 
 	return g, nil
 }
 
+func withMetricRoute(next runtime.HandlerFunc) runtime.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request, params map[string]string) {
+		if pattern, ok := runtime.HTTPPattern(r.Context()); ok {
+			metrics.SetHTTPRoute(r, strings.ReplaceAll(pattern.String(), "=*}", "}"))
+		}
+		next(w, r, params)
+	}
+}
+
 // registerHandlers регистрирует все HTTP handlers
 func (g *Gateway) registerHandlers(ctx context.Context) error {
-	metricsHandler := metrics.MetricsHandler()
-	if g.config.Metrics != nil {
-		metricsHandler = g.config.Metrics.HTTPHandler()
-	}
-	if err := g.mux.HandlePath("GET", "/metrics", func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
-		metricsHandler.ServeHTTP(w, r)
-	}); err != nil {
-		return fmt.Errorf("register metrics handler: %w", err)
-	}
-
 	// Регистрируем handlers для gRPC сервисов
 	handlers := []struct {
 		name     string
@@ -155,9 +160,7 @@ func (g *Gateway) registerHandlers(ctx context.Context) error {
 	}
 
 	for _, h := range handlers {
-		if err := h.register(ctx, g.mux, g.config.GRPCAddress, []grpc.DialOption{
-			grpc.WithTransportCredentials(insecure.NewCredentials()),
-		}); err != nil {
+		if err := h.register(ctx, g.mux, g.config.GRPCAddress, clientDialOptions(g.config.Metrics)); err != nil {
 			return fmt.Errorf("failed to register %s: %w", h.name, err)
 		}
 	}
@@ -646,11 +649,13 @@ func withHealthEndpoints(next http.Handler, readinessCheck func() error) http.Ha
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/livez":
+			metrics.SetHTTPRoute(r, "/livez")
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("ok"))
 			return
 		case "/readyz":
+			metrics.SetHTTPRoute(r, "/readyz")
 			if readinessCheck == nil {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
@@ -712,6 +717,7 @@ func withStaticFiles(next http.Handler, webRoot string) http.Handler {
 
 		if pathValue != "/" {
 			if info, err := os.Stat(requested); err == nil && !info.IsDir() {
+				metrics.SetHTTPRoute(r, "static")
 				fileServer.ServeHTTP(w, r)
 				return
 			}
@@ -721,6 +727,7 @@ func withStaticFiles(next http.Handler, webRoot string) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		metrics.SetHTTPRoute(r, "static")
 		http.ServeFile(w, r, indexPath)
 	})
 }
