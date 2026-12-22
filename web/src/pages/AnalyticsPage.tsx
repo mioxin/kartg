@@ -373,7 +373,7 @@ export const AnalyticsPage: React.FC = () => {
             <dl className="space-y-2 text-sm">
               <div className="flex justify-between">
                 <dt className="text-gray-500">{t('analytics.versionLabel')}</dt>
-                <dd className="text-gray-900">0.2.0</dd>
+                <dd className="text-gray-900">{import.meta.env.VITE_APP_VERSION}</dd>
               </div>
               <div className="flex justify-between">
                 <dt className="text-gray-500">{t('analytics.databaseLabel')}</dt>

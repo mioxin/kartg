@@ -7,12 +7,11 @@ PROTO_PATH := api/proto
 INCLUDE_PATH := third_party
 #:$(HOME)/local/include
 
-VERSION := $(shell git describe --tags --always --dirty)
+VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  := $(shell git rev-parse --short HEAD)
 DATE    := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildDate=$(DATE)
-#	go build -ldflags "$(LDFLAGS)" -o bin/myapp .
 
 # ==================== Генерация ====================
 
@@ -28,6 +27,13 @@ gen:
 	@echo "Генерация завершена!"
 
 # ==================== Сборка ====================
+
+.PHONY: version
+version docker-up docker-rebuild: export KARTG_VERSION := $(VERSION)
+version:
+	@printf '%s\n' "$$KARTG_VERSION"
+
+web-build web web-dev: export VITE_APP_VERSION := $(VERSION)
 
 # Сборка бэкенда
 build:

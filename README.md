@@ -163,7 +163,7 @@ HTTP gateway и встроенный production frontend: `http://localhost:8080
 ```bash
 export JWT_SECRET="$(openssl rand -base64 32)"
 export ADMIN_PASSWORD="replace-with-a-local-password"
-docker compose up -d --build
+KARTG_VERSION="$(make -s version)" docker compose up -d --build
 ```
 
 Production-образ доступен на `http://localhost:8080`. Данные SQLite хранятся в named volume `kartg-data`.
@@ -171,8 +171,16 @@ Production-образ доступен на `http://localhost:8080`. Данны�
 Для отдельного Vite-сервера разработки:
 
 ```bash
-docker compose --profile dev up --build
+KARTG_VERSION="$(make -s version)" docker compose --profile dev up --build
 ```
+
+### Версия приложения
+
+`make -s version` выводит результат `git describe --tags --always --dirty`. На отмеченном коммите это тег, после него добавляются число коммитов и короткий SHA. При отсутствии доступных тегов используется SHA. Суффикс `-dirty` означает локальные изменения отслеживаемых файлов.
+
+При сборке через Make и в CI это значение видно в разделе «Аналитика» и в выводе `./kartg-server --version`. Vite при прямом запуске читает `VITE_APP_VERSION` или вызывает `make -s version`. Для Docker без Make передайте `--build-arg VERSION=...`, для Compose задайте `KARTG_VERSION`. Без переданной версии в контейнере используется `dev`. После изменения версии пересоберите приложение.
+
+CI записывает версию приложения в `appVersion` публикуемого чарта в ветке `deploy/kartg`. Версии самого чарта и пакета npm ведутся отдельно.
 
 ### Kubernetes через Helm
 
@@ -418,9 +426,19 @@ go test ./...
 
 ## CI/CD и production deployment
 
-Workflow `.github/workflows/ci-cd.yml` запускается для pull request и push в `main`/`master`. Он выполняет Go tests и lint, frontend lint/typecheck/build, собирает Docker-образ и проверяет Helm chart. При push в `main` образ публикуется в GHCR с тегом commit SHA и digest; deploy job обновляет production chart и digest в ветке `deploy/kartg`.
+Workflow [CI/CD](.github/workflows/ci-cd.yml) проверяет Go и фронтенд, собирает образ, сверяет версию сервера и интерфейса и запускает Helm lint. Для PR и ветки `master` образ остаётся на runner. При push в `main` образ публикуется в GHCR с тегом SHA коммита.
 
-Flux CD отслеживает эту deployment-ветку и reconciles `HelmRelease`. Для этой схемы кластерные credentials не передаются GitHub Actions. Успешная публикация образа означает, что workflow отправил deployment revision; фактическое состояние приложения проверяется в Flux/Kubernetes.
+Для релиза поставьте аннотированный тег формата `vMAJOR.MINOR.PATCH` на проверенный коммит в `main` и отправьте его в GitHub. Например, для выпуска 0.2.0
+
+```bash
+git fetch origin main
+git tag -a v0.2.0 origin/main -m "Kartg v0.2.0"
+git push origin refs/tags/v0.2.0
+```
+
+Публикация тега запускает полный цикл проверок и сборку `ghcr.io/mioxin/kartg:v0.2.0`. Имя тега становится версией сервера, интерфейса и `appVersion` публикуемого чарта. Повторно использовать выпущенный тег не нужно.
+
+CI обновляет чарт и digest образа в `deploy/kartg` только для текущей вершины `main`. При одновременной сборке ветки и тега приоритет у релиза. Тег на более старом коммите создаёт образ без отката окружения. Фактическое состояние приложения после публикации проверяется в Flux/Kubernetes.
 
 ---
 
