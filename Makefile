@@ -1,4 +1,4 @@
-.PHONY: gen clean build run start stop restart web web-dev up
+.PHONY: gen api-version clean build run start stop restart web web-dev up
 
 # Пути
 PROTOC := protoc
@@ -8,7 +8,7 @@ INCLUDE_PATH := third_party
 #:$(HOME)/local/include
 
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-COMMIT  := $(shell git rev-parse --short HEAD)
+COMMIT  := $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 DATE    := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildDate=$(DATE)
@@ -16,15 +16,19 @@ LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildDate
 # ==================== Генерация ====================
 
 # Генерация кода из proto файлов
-gen:
+gen: api-version
 	@echo "Генерация Go кода gRPC..."
-	$(PROTOC) -I $(PROTO_PATH) -I $(INCLUDE_PATH) \
+	$(PROTOC) -I $(PROTO_PATH)/generated -I $(INCLUDE_PATH) \
 		--go_out=$(PROTO_PATH) --go_opt=paths=source_relative \
 		--go-grpc_out=$(PROTO_PATH) --go-grpc_opt=paths=source_relative \
 		--grpc-gateway_out=$(PROTO_PATH) --grpc-gateway_opt=paths=source_relative \
 		--openapiv2_out=$(PROTO_PATH) --openapiv2_opt=allow_merge=true,merge_file_name=kartg \
-		$(PROTO_PATH)/service.proto
+		$(PROTO_PATH)/generated/service.proto
+	sed -i "s/version not set/$$(cat api/VERSION)/" $(PROTO_PATH)/kartg.swagger.json
 	@echo "Генерация завершена!"
+
+api-version:
+	sh scripts/generate-api.sh
 
 # ==================== Сборка ====================
 
@@ -80,7 +84,7 @@ restart: stop start
 # Очистка сгенерированных файлов
 clean:
 	rm -f api/proto/*.pb.go api/proto/*.pb.gw.go
-	rm -f api/proto/*.swagger.json
+	rm -f api/proto/*.swagger.json api/proto/version_gen.go api/proto/generated/service.proto
 	rm -f kartg-server
 	rm -rf data/*.db data/*.db-wal data/*.db-shm
 

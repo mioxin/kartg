@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/metadata"
+
+	"github.com/mioxin/kartg/api/proto"
 )
 
 func TestWithHealthEndpoints(t *testing.T) {
@@ -111,7 +113,7 @@ func TestWithStaticFiles(t *testing.T) {
 
 	t.Run("API routes remain on backend", func(t *testing.T) {
 		backendCalled = false
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/cartridges", nil)
+		req := httptest.NewRequest(http.MethodGet, proto.APIPrefix+"/cartridges", nil)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
 		if !backendCalled {
@@ -141,9 +143,9 @@ func TestSecurityMiddleware(t *testing.T) {
 			forwardedProto string
 			wantSecure     bool
 		}{
-			{name: "plain HTTP", url: "http://kartg.local/api/v1/auth/login", wantSecure: false},
-			{name: "TLS", url: "https://kartg.local/api/v1/auth/login", wantSecure: true},
-			{name: "trusted-looking forwarded HTTPS", url: "http://kartg.local/api/v1/auth/login", forwardedProto: "https", wantSecure: true},
+			{name: "plain HTTP", url: "http://kartg.local" + proto.APIPrefix + "/auth/login", wantSecure: false},
+			{name: "TLS", url: "https://kartg.local" + proto.APIPrefix + "/auth/login", wantSecure: true},
+			{name: "trusted-looking forwarded HTTPS", url: "http://kartg.local" + proto.APIPrefix + "/auth/login", forwardedProto: "https", wantSecure: true},
 		}
 
 		for _, tt := range tests {
@@ -177,7 +179,7 @@ func TestSecurityMiddleware(t *testing.T) {
 	t.Run("cross-origin state change is rejected", func(t *testing.T) {
 		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 		handler := withCSRFProtection(next)
-		req := httptest.NewRequest(http.MethodPost, "http://kartg.local/api/v1/auth/logout", nil)
+		req := httptest.NewRequest(http.MethodPost, "http://kartg.local"+proto.APIPrefix+"/auth/logout", nil)
 		req.Header.Set("Origin", "https://evil.example")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
@@ -187,7 +189,7 @@ func TestSecurityMiddleware(t *testing.T) {
 	t.Run("state change with missing Origin is rejected", func(t *testing.T) {
 		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 		handler := withCSRFProtection(next)
-		req := httptest.NewRequest(http.MethodPost, "http://kartg.local/api/v1/auth/logout", nil)
+		req := httptest.NewRequest(http.MethodPost, "http://kartg.local"+proto.APIPrefix+"/auth/logout", nil)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
 		require.Equal(t, http.StatusForbidden, w.Code)
@@ -200,7 +202,7 @@ func TestSecurityMiddleware(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		})
 		handler := withCSRFProtection(next)
-		req := httptest.NewRequest(http.MethodPost, "http://kartg.local/api/v1/auth/logout", nil)
+		req := httptest.NewRequest(http.MethodPost, "http://kartg.local"+proto.APIPrefix+"/auth/logout", nil)
 		req.Header.Set("Origin", "http://kartg.local")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
@@ -211,7 +213,7 @@ func TestSecurityMiddleware(t *testing.T) {
 	t.Run("malformed Origin is rejected", func(t *testing.T) {
 		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 		handler := withCSRFProtection(next)
-		req := httptest.NewRequest(http.MethodPost, "http://kartg.local/api/v1/auth/logout", nil)
+		req := httptest.NewRequest(http.MethodPost, "http://kartg.local"+proto.APIPrefix+"/auth/logout", nil)
 		req.Header.Set("Origin", "http://kartg.local/path?bad=true")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
@@ -225,7 +227,7 @@ func TestSecurityMiddleware(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		})
 		handler := withAuthMetadata(next)
-		req := httptest.NewRequest(http.MethodPost, "http://kartg.local/api/v1/auth/login", nil)
+		req := httptest.NewRequest(http.MethodPost, "http://kartg.local"+proto.APIPrefix+"/auth/login", nil)
 		req.RemoteAddr = "203.0.113.50:1234"
 		req.Header.Set("X-Forwarded-For", "198.51.100.1")
 		req.Header.Set("X-Real-IP", "192.0.2.1")
@@ -243,7 +245,7 @@ func TestSecurityMiddleware(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		})
 		handler := withAuthMetadata(next, "10.0.0.0/8")
-		req := httptest.NewRequest(http.MethodPost, "http://kartg.local/api/v1/auth/login", nil)
+		req := httptest.NewRequest(http.MethodPost, "http://kartg.local"+proto.APIPrefix+"/auth/login", nil)
 		req.RemoteAddr = "203.0.113.50:1234"
 		req.Header.Set("X-Forwarded-For", "198.51.100.1")
 		w := httptest.NewRecorder()
@@ -259,7 +261,7 @@ func TestSecurityMiddleware(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		})
 		handler := withAuthMetadata(next, "10.0.0.0/8")
-		req := httptest.NewRequest(http.MethodPost, "http://kartg.local/api/v1/auth/login", nil)
+		req := httptest.NewRequest(http.MethodPost, "http://kartg.local"+proto.APIPrefix+"/auth/login", nil)
 		req.RemoteAddr = "10.1.2.3:1234"
 		req.Header.Set("X-Forwarded-For", "198.51.100.1, 10.1.2.3")
 		w := httptest.NewRecorder()
@@ -278,7 +280,7 @@ func TestSecurityMiddleware(t *testing.T) {
 					w.WriteHeader(http.StatusNoContent)
 				})
 				handler := withCSRFProtection(next)
-				req := httptest.NewRequest(method, "http://kartg.local/api/v1/auth/change-password", nil)
+				req := httptest.NewRequest(method, "http://kartg.local"+proto.APIPrefix+"/auth/change-password", nil)
 				w := httptest.NewRecorder()
 				handler.ServeHTTP(w, req)
 				require.Equal(t, http.StatusForbidden, w.Code)
@@ -314,7 +316,7 @@ func TestSecurityMiddleware(t *testing.T) {
 					w.WriteHeader(http.StatusOK)
 				})
 				handler := withAuthMetadata(next, tt.trustedPeers...)
-				req := httptest.NewRequest(http.MethodPost, "http://kartg.local/api/v1/auth/login", nil)
+				req := httptest.NewRequest(http.MethodPost, "http://kartg.local"+proto.APIPrefix+"/auth/login", nil)
 				req.RemoteAddr = tt.remoteAddr
 				req.Header.Set("X-Forwarded-For", tt.forwardedFor)
 				w := httptest.NewRecorder()
@@ -373,7 +375,7 @@ func TestHSTS(t *testing.T) {
 }
 
 func TestRequestMetadataForSessionCookie(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "http://kartg.local/api/v1/auth/me", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://kartg.local"+proto.APIPrefix+"/auth/me", nil)
 	req.AddCookie(&http.Cookie{Name: "kartg_session", Value: "session-token"})
 
 	md := requestMetadata(req)
@@ -389,7 +391,7 @@ func TestLogoutCookie(t *testing.T) {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) })
 			handler := withLoginCookie(next, "127.0.0.0/8")
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+			req := httptest.NewRequest(http.MethodPost, proto.APIPrefix+"/auth/logout", nil)
 			req.RemoteAddr = "127.0.0.1:1234"
 			req.Header.Set("X-Forwarded-Proto", "https")
 			w := httptest.NewRecorder()
@@ -401,5 +403,17 @@ func TestLogoutCookie(t *testing.T) {
 			require.True(t, cookies[0].HttpOnly)
 			require.True(t, cookies[0].Secure)
 		})
+	}
+}
+
+func TestVersionedHealthAlias(t *testing.T) {
+	gw, err := NewGateway(t.Context(), Config{GRPCAddress: "127.0.0.1:1"})
+	require.NoError(t, err)
+	defer func() { require.NoError(t, gw.Close()) }()
+
+	for _, path := range []string{proto.APIPrefix + "/health", "/healthz", "/livez"} {
+		w := httptest.NewRecorder()
+		gw.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusOK, w.Code, path)
 	}
 }

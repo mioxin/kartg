@@ -1,7 +1,8 @@
 # Copy to values.override.yaml before setting environment-specific values.
 image:
   repository: registry.example.com/team/kartg
-  tag: "1.0.0"
+  # Leave empty to use the chart appVersion when no digest is pinned.
+  tag: ""
   # Set digest to pin the image by digest instead of tag.
   digest: ""
 

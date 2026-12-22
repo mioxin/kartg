@@ -19,6 +19,8 @@ web/dist/
 api/proto/*.pb.go
 api/proto/*.pb.gw.go
 api/proto/*.swagger.json
+api/proto/generated/
+api/proto/version_gen.go
 
 # IDE
 .idea/

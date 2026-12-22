@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mioxin/kartg/api/proto"
 	"github.com/mioxin/kartg/internal/metrics"
 )
 
@@ -33,9 +34,9 @@ func TestHTTPMetricCardinality(t *testing.T) {
 	cancel()
 	for _, id := range []string{"secretA", "secretB"} {
 		for _, tc := range []struct{ method, url string }{
-			{"GET", "/api/v1/cartridges/" + id},
+			{"GET", proto.APIPrefix + "/cartridges/" + id},
 			{"GET", "/asset-" + id + ".js"},
-			{"CUSTOM" + id, "/api/v1/unknown/" + id},
+			{"CUSTOM" + id, proto.APIPrefix + "/unknown/" + id},
 		} {
 			r := httptest.NewRequestWithContext(ctx, tc.method, tc.url, strings.NewReader("body"))
 			g.ServeHTTP(httptest.NewRecorder(), r)
@@ -51,7 +52,7 @@ func TestHTTPMetricCardinality(t *testing.T) {
 			continue
 		}
 		count++
-		want := map[string]bool{"GET /api/v1/cartridges/{id}": true, "GET static": true, "OTHER unknown": true}
+		want := map[string]bool{"GET " + proto.APIPrefix + "/cartridges/{id}": true, "GET static": true, "OTHER unknown": true}
 		inflight := f.GetName() == "kartg_http_in_flight_requests"
 		if inflight {
 			want = map[string]bool{"GET all": true, "OTHER all": true}

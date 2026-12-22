@@ -166,14 +166,14 @@ func (g *Gateway) registerHandlers(ctx context.Context) error {
 	}
 
 	// Регистрируем handlers для экспорта
-	if err := g.mux.HandlePath("GET", "/api/v1/export/refills", g.handleExportRefills()); err != nil {
+	if err := g.mux.HandlePath("GET", proto.APIPrefix+"/export/refills", g.handleExportRefills()); err != nil {
 		return fmt.Errorf("register export refills handler: %w", err)
 	}
-	if err := g.mux.HandlePath("GET", "/api/v1/export/cartridge/{cartridge_id}/history", g.handleExportCartridgeHistory()); err != nil {
+	if err := g.mux.HandlePath("GET", proto.APIPrefix+"/export/cartridge/{cartridge_id}/history", g.handleExportCartridgeHistory()); err != nil {
 		return fmt.Errorf("register export cartridge history handler: %w", err)
 	}
 	// Handler для генерации акта выдачи
-	if err := g.mux.HandlePath("POST", "/api/v1/operations/generate-act", g.handleGenerateAct()); err != nil {
+	if err := g.mux.HandlePath("POST", proto.APIPrefix+"/operations/generate-act", g.handleGenerateAct()); err != nil {
 		return fmt.Errorf("register generate act handler: %w", err)
 	}
 
@@ -181,7 +181,7 @@ func (g *Gateway) registerHandlers(ctx context.Context) error {
 	if err := g.mux.HandlePath("GET", "/healthz", g.handleHealthCheck); err != nil {
 		return fmt.Errorf("register healthz handler: %w", err)
 	}
-	if err := g.mux.HandlePath("GET", "/api/v1/health", g.handleHealthCheck); err != nil {
+	if err := g.mux.HandlePath("GET", proto.APIPrefix+"/health", g.handleHealthCheck); err != nil {
 		return fmt.Errorf("register api health handler: %w", err)
 	}
 
@@ -573,14 +573,14 @@ func withLoginCookie(next http.Handler, trustedIngressPeers ...string) http.Hand
 				w.Header().Add(key, value)
 			}
 		}
-		if r.URL.Path == "/api/v1/auth/logout" && (capture.status == http.StatusOK || capture.status == http.StatusNoContent) {
+		if r.URL.Path == proto.APIPrefix+"/auth/logout" && (capture.status == http.StatusOK || capture.status == http.StatusNoContent) {
 			secure := r.TLS != nil
 			if ingressPeerTrusted(r.RemoteAddr, trustedIngressPeers) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 				secure = true
 			}
 			http.SetCookie(w, &http.Cookie{Name: "kartg_session", Value: "", Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: -1, Expires: time.Unix(1, 0)})
 		}
-		if (r.URL.Path == "/api/v1/auth/login" || r.URL.Path == "/api/v1/auth/change-password") && capture.status == http.StatusOK {
+		if (r.URL.Path == proto.APIPrefix+"/auth/login" || r.URL.Path == proto.APIPrefix+"/auth/change-password") && capture.status == http.StatusOK {
 			var response struct {
 				Token string `json:"token"`
 			}
@@ -691,7 +691,7 @@ func withStaticFiles(next http.Handler, webRoot string) http.Handler {
 	fileServer := http.FileServer(http.Dir(absoluteWebRoot))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		pathValue := r.URL.Path
-		if strings.HasPrefix(pathValue, "/api/") || strings.HasPrefix(pathValue, "/v1/") || strings.HasPrefix(pathValue, "/swagger") || pathValue == "/health" || pathValue == "/livez" || pathValue == "/readyz" || pathValue == "/metrics" || strings.HasPrefix(pathValue, "/kartg.") {
+		if strings.HasPrefix(pathValue, "/api/") || strings.HasPrefix(pathValue, "/"+proto.APIVersion+"/") || strings.HasPrefix(pathValue, "/swagger") || pathValue == "/health" || pathValue == "/livez" || pathValue == "/readyz" || pathValue == "/metrics" || strings.HasPrefix(pathValue, "/kartg.") {
 			next.ServeHTTP(w, r)
 			return
 		}

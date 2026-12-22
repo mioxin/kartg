@@ -12,10 +12,12 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/mioxin/kartg/api/proto"
 )
 
 const (
-	BaseURL         = "http://localhost:8080/api/v1"
+	BaseURL         = "http://localhost:8080" + proto.APIPrefix
 	NumUsers        = 10
 	RequestsPerUser = 5
 )

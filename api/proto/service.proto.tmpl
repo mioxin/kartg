@@ -77,19 +77,19 @@ service CartridgeService {
   // Регистрация картриджа
   rpc RegisterCartridge(RegisterCartridgeRequest) returns (Cartridge) {
     option (google.api.http) = {
-      post: "/api/v1/cartridges"
+      post: "/api/{{.Version}}/cartridges"
       body: "*"
     };
   }
 
   // Получить информацию о картридже
   rpc GetCartridge(GetCartridgeRequest) returns (Cartridge) {
-    option (google.api.http) = {get: "/api/v1/cartridges/{id}"};
+    option (google.api.http) = {get: "/api/{{.Version}}/cartridges/{id}"};
   }
 
   // Список картриджей с пагинацией
   rpc ListCartridges(ListCartridgesRequest) returns (ListCartridgesResponse) {
-    option (google.api.http) = {get: "/api/v1/cartridges"};
+    option (google.api.http) = {get: "/api/{{.Version}}/cartridges"};
   }
 }
 
@@ -133,7 +133,7 @@ service OperationService {
   // Отправить на заправку
   rpc SendToRefill(SendToRefillRequest) returns (Cartridge) {
     option (google.api.http) = {
-      post: "/api/v1/operations/send-to-refill"
+      post: "/api/{{.Version}}/operations/send-to-refill"
       body: "*"
     };
   }
@@ -141,7 +141,7 @@ service OperationService {
   // Принять с заправки
   rpc ReceiveFromRefill(ReceiveFromRefillRequest) returns (Cartridge) {
     option (google.api.http) = {
-      post: "/api/v1/operations/receive-from-refill"
+      post: "/api/{{.Version}}/operations/receive-from-refill"
       body: "*"
     };
   }
@@ -149,25 +149,25 @@ service OperationService {
   // Утилизировать картридж
   rpc RetireCartridge(RetireCartridgeRequest) returns (Cartridge) {
     option (google.api.http) = {
-      post: "/api/v1/operations/retire"
+      post: "/api/{{.Version}}/operations/retire"
       body: "*"
     };
   }
 
   // Получить историю картриджа
   rpc GetCartridgeHistory(GetCartridgeHistoryRequest) returns (GetCartridgeHistoryResponse) {
-    option (google.api.http) = {get: "/api/v1/cartridges/{cartridge_id}/history"};
+    option (google.api.http) = {get: "/api/{{.Version}}/cartridges/{cartridge_id}/history"};
   }
 
   // Экспорт истории картриджа (CSV/TXT)
   rpc ExportCartridgeHistory(ExportCartridgeHistoryRequest) returns (google.protobuf.BytesValue) {
-    option (google.api.http) = {get: "/api/v1/export/cartridge/{cartridge_id}/history"};
+    option (google.api.http) = {get: "/api/{{.Version}}/export/cartridge/{cartridge_id}/history"};
   }
 
   // Генерация акта выдачи на заправку
   rpc GenerateAct(GenerateActRequest) returns (google.protobuf.BytesValue) {
     option (google.api.http) = {
-      post: "/api/v1/operations/generate-act"
+      post: "/api/{{.Version}}/operations/generate-act"
       body: "*"
     };
   }
@@ -216,17 +216,17 @@ message ExportCartridgeHistoryRequest {
 service AnalyticsService {
   // Статистика заправок за период
   rpc GetRefillsStats(RefillsStatsRequest) returns (RefillsStatsResponse) {
-    option (google.api.http) = {get: "/api/v1/analytics/refills-stats"};
+    option (google.api.http) = {get: "/api/{{.Version}}/analytics/refills-stats"};
   }
 
   // Общая статистика
   rpc GetGlobalStats(GlobalStatsRequest) returns (GlobalStatsResponse) {
-    option (google.api.http) = {get: "/api/v1/analytics/global-stats"};
+    option (google.api.http) = {get: "/api/{{.Version}}/analytics/global-stats"};
   }
 
   // Экспорт статистики заправок (CSV/TXT)
   rpc ExportRefillsStats(ExportRefillsStatsRequest) returns (google.protobuf.BytesValue) {
-    option (google.api.http) = {get: "/api/v1/export/refills"};
+    option (google.api.http) = {get: "/api/{{.Version}}/export/refills"};
   }
 }
 
@@ -310,7 +310,7 @@ service AuthService {
   // Вход пользователя
   rpc Login(LoginRequest) returns (LoginResponse) {
     option (google.api.http) = {
-      post: "/api/v1/auth/login"
+      post: "/api/{{.Version}}/auth/login"
       body: "*"
     };
   }
@@ -318,38 +318,38 @@ service AuthService {
   // Регистрация пользователя (только для администраторов)
   rpc RegisterUser(RegisterUserRequest) returns (UserInfo) {
     option (google.api.http) = {
-      post: "/api/v1/auth/register"
+      post: "/api/{{.Version}}/auth/register"
       body: "*"
     };
   }
 
   // Получить текущего пользователя
   rpc GetCurrentUser(GetCurrentUserRequest) returns (UserInfo) {
-    option (google.api.http) = {get: "/api/v1/auth/me"};
+    option (google.api.http) = {get: "/api/{{.Version}}/auth/me"};
   }
 
   // Выйти и отозвать текущую сессию
   rpc Logout(google.protobuf.Empty) returns (google.protobuf.Empty) {
-    option (google.api.http) = {post: "/api/v1/auth/logout" body: "*"};
+    option (google.api.http) = {post: "/api/{{.Version}}/auth/logout" body: "*"};
   }
 
   // Сменить пароль текущего пользователя
   rpc ChangePassword(ChangePasswordRequest) returns (ChangePasswordResponse) {
     option (google.api.http) = {
-      post: "/api/v1/auth/change-password"
+      post: "/api/{{.Version}}/auth/change-password"
       body: "*"
     };
   }
 
   // Управление пользователями (только для администраторов)
   rpc ListUsers(ListUsersRequest) returns (ListUsersResponse) {
-    option (google.api.http) = {get: "/api/v1/admin/users"};
+    option (google.api.http) = {get: "/api/{{.Version}}/admin/users"};
   }
 
   // Создать пользователя (только для администраторов)
   rpc CreateManagedUser(CreateManagedUserRequest) returns (CreateManagedUserResponse) {
     option (google.api.http) = {
-      post: "/api/v1/admin/users"
+      post: "/api/{{.Version}}/admin/users"
       body: "*"
     };
   }
@@ -357,14 +357,14 @@ service AuthService {
   // Заблокировать пользователя (только для администраторов)
   rpc SetUserDisabled(SetUserDisabledRequest) returns (UserInfo) {
     option (google.api.http) = {
-      patch: "/api/v1/admin/users/{id}/status"
+      patch: "/api/{{.Version}}/admin/users/{id}/status"
       body: "*"
     };
   }
 
   // Удалить пользователя (только для администраторов)
   rpc DeleteManagedUser(DeleteManagedUserRequest) returns (DeleteManagedUserResponse) {
-    option (google.api.http) = {delete: "/api/v1/admin/users/{id}"};
+    option (google.api.http) = {delete: "/api/{{.Version}}/admin/users/{id}"};
   }
 }
 
@@ -416,13 +416,13 @@ message UpsertModelRequest {
 service ModelService {
   // Получить список моделей (для выпадающего списка)
   rpc ListModels(ListModelsRequest) returns (ListModelsResponse) {
-    option (google.api.http) = {get: "/api/v1/models"};
+    option (google.api.http) = {get: "/api/{{.Version}}/models"};
   }
 
   // Создать или обновить модель (возвращает ID)
   rpc UpsertModel(UpsertModelRequest) returns (ModelItem) {
     option (google.api.http) = {
-      post: "/api/v1/models"
+      post: "/api/{{.Version}}/models"
       body: "*"
     };
   }

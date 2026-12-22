@@ -24,6 +24,7 @@ WORKDIR /src/web
 COPY web/package*.json ./
 RUN npm ci
 COPY web/ ./
+COPY --from=backend /src/web/src/api/version.ts ./src/api/version.ts
 ARG VERSION=dev
 RUN VITE_APP_VERSION="$VERSION" npm run build
 
