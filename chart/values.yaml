@@ -73,3 +73,16 @@ terminationGracePeriodSeconds: 35
 
 networkPolicy:
   enabled: false
+
+monitoring:
+  enabled: false
+  port: 9090
+  # Empty maps use the defaults below. Nonempty maps replace all default labels.
+  namespaceSelector: {} # kubernetes.io/metadata.name: monitoring
+  podSelector: {} # app.kubernetes.io/name: prometheus
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    labels: {}
+    annotations: {}
