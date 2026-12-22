@@ -17,6 +17,12 @@ helm lint ./charts/kartg -f values.override.yaml
 helm upgrade --install kartg ./charts/kartg --namespace <namespace> -f values.override.yaml
 ```
 
+## Chart version
+
+CI sets both fields in the published chart from the application build. A release tag such as `v0.2.0` produces chart version `0.2.0` and appVersion `v0.2.0`. Source defaults only apply to manual builds. If both image tag and digest are empty, the image tag defaults to appVersion.
+
+For a snapshot such as `v0.2.0-12-gabc1234`, the chart version is `0.2.0-12-gabc1234`. A bare Git hash such as `abc1234` maps to `0.0.0-gabc1234`. Use the generated digest for snapshots and keep Flux on `reconcileStrategy: Revision` because SemVer ranks prereleases below the corresponding release. Run `bash scripts/test-chart-version.sh` at the repository root to check the mapping with Helm.
+
 ## Pull-based releases with Flux
 
 GitHub Actions publishes a chart snapshot and `chart/release.yaml` containing the immutable image digest on `deploy/kartg`. The cluster owner maintains the Flux configuration in the environment. The following example assumes the namespace, application Secret and Flux controllers are already available. Set `spec.serviceAccountName` to a service account with Helm permissions in the release namespace if required by your Flux installation.

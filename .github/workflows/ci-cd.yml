@@ -6,9 +6,6 @@ on:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
     branches: [ main, master ]
-env:
-  PROTO_PATH: api/proto
-  INCLUDE_PATH: third_party
 
 jobs:
   # ==================== Backend Tests ====================
@@ -19,9 +16,20 @@ jobs:
     steps:
     - name: Checkout code
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        fetch-depth: 0
 
     - name: Set up Go, protoc, plugins and generate proto
       uses: ./.github/proto-gen
+
+    - name: Check HTTP API version and generated routes
+      run: bash scripts/test-api-version.sh
+
+    - name: Check API compatibility with the PR base
+      if: github.event_name == 'pull_request'
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: bash scripts/check-api-compatibility.sh "$BASE_SHA"
 
     - name: Run tests
       run: |
@@ -149,6 +157,7 @@ jobs:
           fi
         fi
         [[ "$version" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$ ]]
+        bash scripts/set-chart-version.sh charts/kartg "$version"
         echo "version=$version" >> "$GITHUB_OUTPUT"
         echo "image=ghcr.io/$GITHUB_REPOSITORY:$tag" >> "$GITHUB_OUTPUT"
         echo "publish=$publish" >> "$GITHUB_OUTPUT"
@@ -191,6 +200,9 @@ jobs:
       uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
       with:
         version: v3.17.3
+
+    - name: Test Helm version mapping
+      run: bash scripts/test-chart-version.sh
 
     - name: Helm lint
       run: |
@@ -236,7 +248,7 @@ jobs:
 
         mkdir -p "$target/chart"
         rsync -a --delete charts/kartg/ "$target/chart/"
-        sed -i "s/^appVersion:.*/appVersion: \"$APP_VERSION\"/" "$target/chart/Chart.yaml"
+        bash scripts/set-chart-version.sh "$target/chart" "$APP_VERSION"
         git -C "$target" rm --ignore-unmatch -- helmrelease.yaml kustomization.yaml
         printf 'image:\n  digest: "%s"\n' "$IMAGE_DIGEST" > "$target/chart/release.yaml"
         git -C "$target" add -- chart

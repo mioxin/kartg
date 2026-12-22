@@ -1,8 +1,7 @@
 import axios from 'axios'
 import i18n, { getCurrentLocale } from '../i18n'
 import { useAuthStore } from '../store/authStore'
-
-const API_BASE_URL = '/api/v1'
+import { API_BASE_URL } from './version'
 
 export const api = axios.create({
   withCredentials: true,

@@ -44,7 +44,7 @@ func TestGRPCClientMetrics(t *testing.T) {
 			defer func() { require.NoError(t, gw.Close()) }()
 			if path == "generated" {
 				w := httptest.NewRecorder()
-				gw.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/cartridges/example", nil))
+				gw.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, proto.APIPrefix+"/cartridges/example", nil))
 				require.Equal(t, http.StatusOK, w.Code)
 				require.Contains(t, w.Body.String(), "example")
 			} else {

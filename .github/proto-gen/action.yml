@@ -25,13 +25,8 @@ runs:
     - name: Generate proto
       shell: bash
       run: |
-        protoc -I $PROTO_PATH -I $INCLUDE_PATH \
-        --go_out=$PROTO_PATH --go_opt=paths=source_relative \
-        --go-grpc_out=$PROTO_PATH --go-grpc_opt=paths=source_relative \
-        --grpc-gateway_out=$PROTO_PATH --grpc-gateway_opt=paths=source_relative \
-        --openapiv2_out=$PROTO_PATH --openapiv2_opt=allow_merge=true,merge_file_name=kartg \
-        $PROTO_PATH/service.proto
-
+        make gen
+        git diff --exit-code -- web/src/api/version.ts
 
     - name: Install dependencies
       shell: bash
