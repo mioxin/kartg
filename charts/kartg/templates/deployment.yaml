@@ -4,6 +4,10 @@
 {{- if ne (int .Values.replicaCount) 1 }}
 {{- fail "SQLite deployment requires exactly one replica" }}
 {{- end }}
+{{- $port := int .Values.monitoring.port }}
+{{- if and .Values.monitoring.enabled (or (lt $port 1) (gt $port 65535) (eq $port (int .Values.config.httpPort)) (eq $port (int .Values.config.grpcPort))) }}
+{{- fail "monitoring.port must be a valid port distinct from HTTP and gRPC" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -23,6 +27,12 @@ spec:
       labels:
         app.kubernetes.io/name: {{ include "kartg.name" . }}
         app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- if and .Values.monitoring.enabled (not .Values.monitoring.serviceMonitor.enabled) }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "{{ $port }}"
+        prometheus.io/path: "/metrics"
+      {{- end }}
     spec:
       serviceAccountName: {{ include "kartg.fullname" . }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
@@ -49,14 +59,26 @@ spec:
                 {{- else }}
                 name: {{ include "kartg.fullname" . }}
                 {{- end }}
-          {{- with .Values.env }}
           env:
+            - name: METRICS_ADDR
+              value: {{ ternary (printf ":%d" $port) "" .Values.monitoring.enabled | quote }}
+          {{- range .Values.env }}
+          {{- if eq .name "METRICS_ADDR" }}
+          {{- fail "configure METRICS_ADDR through monitoring.enabled and monitoring.port" }}
+          {{- end }}
+          {{- end }}
+          {{- with .Values.env }}
             {{- toYaml . | nindent 12 }}
           {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.config.httpPort }}
               protocol: TCP
+            {{- if .Values.monitoring.enabled }}
+            - name: metrics
+              containerPort: {{ $port }}
+              protocol: TCP
+            {{- end }}
           startupProbe:
             httpGet:
               path: /livez

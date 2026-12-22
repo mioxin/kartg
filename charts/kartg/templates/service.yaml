@@ -14,3 +14,23 @@ spec:
   selector:
     app.kubernetes.io/name: {{ include "kartg.name" . }}
     app.kubernetes.io/instance: {{ .Release.Name }}
+{{- if .Values.monitoring.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kartg.fullname" . | trunc 55 | trimSuffix "-" }}-metrics
+  labels:
+    {{- include "kartg.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics
+spec:
+  type: ClusterIP
+  ports:
+    - name: metrics
+      port: {{ int .Values.monitoring.port }}
+      targetPort: metrics
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: {{ include "kartg.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}

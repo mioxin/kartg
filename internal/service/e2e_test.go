@@ -46,9 +46,9 @@ func TestE2E_FullCartridgeLifecycle(t *testing.T) {
 
 	ctx := context.Background()
 	cartridgeRepo := service.NewGORMRepository(db)
-	cartridgeSvc := service.NewCartridgeServiceServer(cartridgeRepo)
-	operationSvc := service.NewOperationServiceServer(db, testCustomer, testSupplier)
-	analyticsSvc := service.NewAnalyticsServiceServer(db)
+	cartridgeSvc := service.NewCartridgeServiceServer(cartridgeRepo, nil)
+	operationSvc := service.NewOperationServiceServer(db, testCustomer, testSupplier, nil)
+	analyticsSvc := service.NewAnalyticsServiceServer(db, nil)
 
 	cartridgeID := "E2E-TEST-001"
 	cartridgeModel := "HP 12A"
@@ -205,8 +205,8 @@ func TestE2E_ConcurrentOperations(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	operationSvc := service.NewOperationServiceServer(db, testCustomer, testSupplier)
-	cartridgeSvc := service.NewCartridgeServiceServer(service.NewGORMRepository(db))
+	operationSvc := service.NewOperationServiceServer(db, testCustomer, testSupplier, nil)
+	cartridgeSvc := service.NewCartridgeServiceServer(service.NewGORMRepository(db), nil)
 
 	const cartridgeID = "CONCURRENT-001"
 	if _, err := cartridgeSvc.RegisterCartridge(ctx, &proto.RegisterCartridgeRequest{
@@ -271,8 +271,8 @@ func TestE2E_DatabaseIntegrity(t *testing.T) {
 
 	ctx := context.Background()
 	cartridgeRepo := service.NewGORMRepository(db)
-	cartridgeSvc := service.NewCartridgeServiceServer(cartridgeRepo)
-	operationSvc := service.NewOperationServiceServer(db, testCustomer, testSupplier)
+	cartridgeSvc := service.NewCartridgeServiceServer(cartridgeRepo, nil)
+	operationSvc := service.NewOperationServiceServer(db, testCustomer, testSupplier, nil)
 
 	// Создаем картридж
 	_, err = cartridgeSvc.RegisterCartridge(ctx, &proto.RegisterCartridgeRequest{

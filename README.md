@@ -232,6 +232,7 @@ helm upgrade --install kartg ./charts/kartg --namespace kartg -f values.override
 | Переменная | Значение по умолчанию | Описание |
 | :--- | :--- | :--- |
 | `DB_PATH` | `data/kartg.db` | Путь к SQLite; в контейнере `/app/data/kartg.db` |
+| `METRICS_ADDR` | `127.0.0.1:9090` | Адрес метрик, пустое значение отключает порт |
 | `HTTP_PORT` | `8080` | Порт HTTP/gRPC-Gateway |
 | `GRPC_PORT` | `50051` | Внутренний порт gRPC |
 | `WEB_ROOT` | `web` локально | Путь к собранному frontend |
@@ -243,6 +244,53 @@ helm upgrade --install kartg ./charts/kartg --namespace kartg -f values.override
 | `SUPPLIER` | `DEFAULT SUPPLIER` | Поставщик в печатном акте |
 
 ---
+
+## Метрики Prometheus
+
+При обычном запуске сервер открывает `GET http://127.0.0.1:9090/metrics`. Задайте `METRICS_ADDR=хост:порт` перед запуском, чтобы сменить адрес. Пустая строка отключает этот HTTP-сервер. Занятый порт мешает запуску. На порту gateway запрос к `/metrics` возвращает 404. В Docker Compose порт метрик не опубликован. В [Helm](charts/kartg/README.md#prometheus-monitoring) мониторинг по умолчанию выключен.
+
+Для проверки из корня проекта после генерации API выполните на изолированной машине с Go, Bash, curl и OpenSSL
+
+```bash
+bash scripts/check-metrics.sh
+```
+
+Скрипт запускает приложение во временном каталоге с отдельной SQLite и одноразовыми учётными данными, проверяет публичный 404 и внутренний 200, затем останавливает процесс. Нужны свободные порты 18080 и 15051 на всех интерфейсах и 19090 на loopback.
+
+Для Prometheus в том же сетевом пространстве укажите цель `127.0.0.1:9090` и путь `/metrics`. Для удалённого сборщика используйте закрытый интерфейс и разрешите подключение только с адреса Prometheus. Обработчик не проверяет JWT и не завершает TLS. Для OpenMetrics передайте заголовок `Accept: application/openmetrics-text`.
+
+Если данных нет, проверьте адрес из сети сборщика, состояние цели в Prometheus и сетевые политики. В ответе сразу видны Go, процесс, пул SQLite и остатки. Запросы HTTP, клиентские RPC и операции появляются после соответствующих событий. Счётчики обнуляются при перезапуске. Остатки читаются из SQLite при каждом опросе с таймаутом 3 с. При ошибке сохраняется последний снимок, до первого успешного чтения серий нет. Проверьте журнал по фразе «Не удалось обновить остатки картриджей».
+
+### Миграция запросов и панелей
+
+Перенесите сбор с публичного `:8080/metrics` на выделенный адрес. В репозитории нет готовых дашбордов Grafana. Во внешних панелях обновите переменные, фильтры и группировки.
+
+- В `grpc_server_*` и `grpc_client_*` удалите метку `trace_id`. Ненулевой ID из 32 шестнадцатеричных символов доступен в exemplar. Клиентские метрики теперь включают сгенерированный gateway и пул.
+- В `kartg_http_*` поле `path` содержит шаблон вроде `/api/v1/cartridges/{id}`, фиксированный маршрут, `static` или `unknown`. Для in-flight используется `all`. Методы вне GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS объединены в `OTHER`. Время измеряется в секундах, размеры в байтах.
+- У `kartg_cartridge_operations_total` значения `operation_type` теперь `registration`, `send_to_refill`, `receive_from_refill`, `retirement`. Замените старые SendToRefill, ReceiveFromRefill и Retirement. У `kartg_cartridge_state_transitions_total` значения `from_status` и `to_status` сменились с InUse, Refilling, Retired на `in_use`, `refilling`, `retired`, как у `kartg_cartridge_total{status=…}`. Последняя метрика показывает текущий остаток, включая нули, без вызова аналитики.
+- Подтверждённый приём увеличивает `kartg_cartridge_refills_total`, успешные операции и переходы даже при ошибке перечитывания. Откат транзакции не меняет бизнес-счётчики. Значение `failed` отражает отказы до входа в транзакцию. Для ошибок RPC используйте `grpc_server_handled_total`. Из `kartg_cartridge_refill_duration_seconds` удалена метка `model`. Время берётся из пары событий одного цикла. При отсутствии отправки или ошибке чтения наблюдение пропускается. Неиспользуемая `kartg_cartridge_model_usage` удалена без замены, так как пользовательские названия моделей создавали бы неограниченное число серий.
+- Девять семейств пула прежде регистрировались вне выдачи приложения. Замените префикс `gorm_dbstats_` на `go_sql_` и суффиксы по таблице. Метка `db_name="kartg"` сохранена. Коллектор читает статистику при каждом опросе вместо обновления раз в 15 с.
+
+| Старый суффикс | Новый суффикс | Тип и единица |
+|---|---|---|
+| max_open_connections | max_open_connections | gauge, соединения |
+| open_connections | open_connections | gauge, соединения |
+| in_use | in_use_connections | gauge, соединения |
+| idle | idle_connections | gauge, соединения |
+| wait_count | wait_count_total | gauge → counter, ожидания |
+| wait_duration | wait_duration_seconds_total | gauge → counter, наносекунды → секунды |
+| max_idle_closed | max_idle_closed_total | gauge → counter, закрытия |
+| max_idletime_closed | max_idle_time_closed_total | gauge → counter, закрытия |
+| max_lifetime_closed | max_lifetime_closed_total | gauge → counter, закрытия |
+
+Примеры PromQL для одной цели
+
+```promql
+kartg_cartridge_total{status="refilling"}
+increase(kartg_cartridge_operations_total{operation_type="receive_from_refill",status="success"}[1h])
+rate(go_sql_wait_duration_seconds_total{db_name="kartg"}[5m])
+histogram_quantile(0.95, sum by (le) (rate(kartg_cartridge_refill_duration_seconds_bucket[1h])))
+```
 
 ## Структура проекта
 

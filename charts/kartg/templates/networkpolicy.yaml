@@ -1,4 +1,4 @@
-{{- if .Values.networkPolicy.enabled }}
+{{- if or .Values.networkPolicy.enabled .Values.monitoring.enabled }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -12,11 +12,26 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name }}
   policyTypes:
     - Ingress
+    {{- if .Values.networkPolicy.enabled }}
     - Egress
+    {{- end }}
   ingress:
     - ports:
         - port: {{ .Values.config.httpPort }}
           protocol: TCP
+    {{- if .Values.monitoring.enabled }}
+    - ports:
+        - port: {{ int .Values.monitoring.port }}
+          protocol: TCP
+      from:
+        - namespaceSelector:
+            matchLabels:
+              {{- default (dict "kubernetes.io/metadata.name" "monitoring") .Values.monitoring.namespaceSelector | toYaml | nindent 14 }}
+          podSelector:
+            matchLabels:
+              {{- default (dict "app.kubernetes.io/name" "prometheus") .Values.monitoring.podSelector | toYaml | nindent 14 }}
+    {{- end }}
+  {{- if .Values.networkPolicy.enabled }}
   egress:
     - to:
         - namespaceSelector: {}
@@ -25,4 +40,5 @@ spec:
           protocol: UDP
         - port: 53
           protocol: TCP
+  {{- end }}
 {{- end }}

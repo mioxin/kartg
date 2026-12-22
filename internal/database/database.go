@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/mioxin/kartg/internal/metrics"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -11,8 +12,9 @@ import (
 
 // Config содержит конфигурацию для подключения к БД
 type Config struct {
-	DBPath  string
+	DBPath   string
 	LogLevel string
+	Metrics  *metrics.Metrics
 }
 
 // New создает новое подключение к SQLite с WAL режимом
@@ -49,6 +51,13 @@ func New(cfg Config) (*gorm.DB, error) {
 	// Настройка пула подключений
 	sqlDB.SetMaxIdleConns(10)
 	sqlDB.SetMaxOpenConns(100)
+
+	if cfg.Metrics != nil {
+		if err := cfg.Metrics.RegisterDatabase(sqlDB); err != nil {
+			_ = sqlDB.Close()
+			return nil, fmt.Errorf("register database metrics: %w", err)
+		}
+	}
 
 	slog.Info("Подключение к базе данных установлено", "path", cfg.DBPath, "wal_mode", true)
 
