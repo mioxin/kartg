@@ -45,6 +45,7 @@ const (
 type Transaction struct {
 	ID          string         `gorm:"primaryKey;size:36" json:"id"` // UUID
 	CartridgeID string         `gorm:"size:100;not null;index" json:"cartridge_id"`
+	Sequence    int64          `gorm:"not null;default:0" json:"-"`
 	Type        OperationType  `gorm:"type:varchar(50);not null" json:"type"`
 	Timestamp   time.Time      `gorm:"not null" json:"timestamp"`
 	Comment     string         `gorm:"size:500" json:"comment"`
@@ -119,4 +120,9 @@ type CartridgeModel struct {
 // TableName указывает имя таблицы для модели
 func (CartridgeModel) TableName() string {
 	return "cartridge_models"
+}
+
+// GlobalStats содержит агрегаты для общей статистики.
+type GlobalStats struct {
+	Total, InUse, Refilling, Retired, Refills int64
 }

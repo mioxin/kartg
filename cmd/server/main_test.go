@@ -3,18 +3,20 @@ package main
 import (
 	"testing"
 
+	"github.com/mioxin/kartg/internal/database"
 	"github.com/mioxin/kartg/internal/models"
+	repository "github.com/mioxin/kartg/internal/repository/gorm"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
 
 func newAdminTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	db, err := database.Open(database.Config{DBPath: ":memory:"})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&models.User{}))
+	t.Cleanup(func() { require.NoError(t, database.Close(db)) })
+	require.NoError(t, database.Migrate(t.Context(), db))
 	return db
 }
 
@@ -35,8 +37,8 @@ func TestCreateDefaultAdminKeepsExistingPasswordAcrossRestarts(t *testing.T) {
 	initialPassword := "StrongAdminPassword-123"
 	rotatedEnvironmentPassword := "DifferentAdminPassword-456"
 
-	require.NoError(t, createDefaultAdmin(db, initialPassword))
-	require.NoError(t, createDefaultAdmin(db, rotatedEnvironmentPassword))
+	require.NoError(t, createDefaultAdmin(t.Context(), repository.New(db), initialPassword))
+	require.NoError(t, createDefaultAdmin(t.Context(), repository.New(db), rotatedEnvironmentPassword))
 
 	var admin models.User
 	require.NoError(t, db.Where("username = ?", "admin").First(&admin).Error)
@@ -48,11 +50,11 @@ func TestCreateDefaultAdminCanInitializeEmptyLegacyPasswordOnce(t *testing.T) {
 	db := newAdminTestDB(t)
 	admin := models.User{Username: "admin", FullName: "Administrator", Role: "admin"}
 	require.NoError(t, db.Create(&admin).Error)
-	require.Error(t, createDefaultAdmin(db, ""))
+	require.Error(t, createDefaultAdmin(t.Context(), repository.New(db), ""))
 
 	initialPassword := "StrongAdminPassword-123"
-	require.NoError(t, createDefaultAdmin(db, initialPassword))
-	require.NoError(t, createDefaultAdmin(db, "DifferentAdminPassword-456"))
+	require.NoError(t, createDefaultAdmin(t.Context(), repository.New(db), initialPassword))
+	require.NoError(t, createDefaultAdmin(t.Context(), repository.New(db), "DifferentAdminPassword-456"))
 
 	var stored models.User
 	require.NoError(t, db.First(&stored, admin.ID).Error)
@@ -62,7 +64,7 @@ func TestCreateDefaultAdminCanInitializeEmptyLegacyPasswordOnce(t *testing.T) {
 
 func TestCreateDefaultAdminRequiresPasswordForNewAccount(t *testing.T) {
 	db := newAdminTestDB(t)
-	require.Error(t, createDefaultAdmin(db, ""))
+	require.Error(t, createDefaultAdmin(t.Context(), repository.New(db), ""))
 	var count int64
 	require.NoError(t, db.Model(&models.User{}).Where("username = ?", "admin").Count(&count).Error)
 	require.Zero(t, count)
@@ -71,12 +73,12 @@ func TestCreateDefaultAdminRequiresPasswordForNewAccount(t *testing.T) {
 func TestCreateDefaultUserDoesNotRecreateSoftDeletedAccount(t *testing.T) {
 	t.Setenv("KARTG_ENV", "development")
 	db := newAdminTestDB(t)
-	require.NoError(t, createDefaultUser(db))
+	require.NoError(t, createDefaultUser(t.Context(), repository.New(db)))
 
 	var user models.User
 	require.NoError(t, db.Where("username = ?", "user").First(&user).Error)
 	require.NoError(t, db.Delete(&user).Error)
-	require.NoError(t, createDefaultUser(db))
+	require.NoError(t, createDefaultUser(t.Context(), repository.New(db)))
 
 	var count int64
 	require.NoError(t, db.Unscoped().Model(&models.User{}).Where("username = ?", "user").Count(&count).Error)

@@ -11,6 +11,7 @@ import (
 	"github.com/mioxin/kartg/internal/database"
 	"github.com/mioxin/kartg/internal/metrics"
 	"github.com/mioxin/kartg/internal/models"
+	repository "github.com/mioxin/kartg/internal/repository/gorm"
 	"github.com/mioxin/kartg/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -18,19 +19,19 @@ import (
 func TestStockAtScrape(t *testing.T) {
 	m := metrics.NewMetrics()
 	cfg := database.Config{DBPath: filepath.Join(t.TempDir(), "stock.db")}
-	db, err := database.New(cfg)
+	db, err := database.Open(cfg)
 	require.NoError(t, err)
 	pool, err := db.DB()
 	require.NoError(t, err)
 
-	require.NoError(t, db.AutoMigrate(&models.Cartridge{}, &models.Transaction{}))
+	require.NoError(t, database.Migrate(t.Context(), db))
 	for i := range 100 {
 		id := fmt.Sprint(i)
 		require.NoError(t, db.Create(&models.Cartridge{ID: id, Model: "secret-" + id}).Error)
 	}
 	require.NoError(t, pool.Close())
 	cfg.Metrics = m
-	db, err = database.New(cfg)
+	db, err = database.Open(cfg)
 	require.NoError(t, err)
 	pool, err = db.DB()
 	require.NoError(t, err)
@@ -50,7 +51,7 @@ func TestStockAtScrape(t *testing.T) {
 		}
 	}
 	check(100, 0)
-	svc := service.NewOperationServiceServer(db, "", "", m)
+	svc := service.NewOperationServiceServer(repository.New(db), "", "", m)
 	for i := range 100 {
 		_, err := svc.SendToRefill(t.Context(), &proto.SendToRefillRequest{CartridgeId: fmt.Sprint(i)})
 		require.NoError(t, err)

@@ -7,10 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -21,7 +21,6 @@ import (
 	"github.com/mioxin/kartg/internal/i18n"
 	"github.com/mioxin/kartg/internal/metrics"
 	"github.com/mioxin/kartg/internal/models"
-	"gorm.io/gorm"
 )
 
 // CartridgeStats содержит статистику заправок по картриджу
@@ -33,202 +32,11 @@ type CartridgeStats struct {
 	Retired         bool
 }
 
-// CartridgeRepository определяет интерфейс для работы с картриджами
-// Это позволяет соблюдать Dependency Inversion Principle и упрощает тестирование
-type CartridgeRepository interface {
-	// FindByID находит картридж по ID
-	FindByID(id string) (*models.Cartridge, error)
-	// Register регистрирует новый картридж (создание или обновление)
-	Register(id, model string) (*models.Cartridge, error)
-	// Update обновляет существующий картридж
-	Update(cartridge *models.Cartridge) error
-	// UpdateStatus обновляет статус картриджа
-	UpdateStatus(id string, status models.CartridgeStatus) error
-	// IncrementRefills увеличивает счётчик заправок
-	IncrementRefills(id string) error
-	// List возвращает список картриджей с пагинацией
-	List(search string, page, pageSize int32) ([]models.Cartridge, int64, error)
-	// ListWithStatus возвращает список картриджей с пагинацией и фильтром по статусу
-	ListWithStatus(search string, status models.CartridgeStatus, page, pageSize int32) ([]models.Cartridge, int64, error)
-}
-
-// GORMRepository реализует CartridgeRepository с использованием GORM
-type GORMRepository struct {
-	db *gorm.DB
-}
-
-// NewGORMRepository создаёт новый репозиторий
-func NewGORMRepository(db *gorm.DB) *GORMRepository {
-	return &GORMRepository{db: db}
-}
-
-// WithTransaction возвращает репозиторий в контексте транзакции
-func (r *GORMRepository) WithTransaction(tx *gorm.DB) CartridgeRepository {
-	return &GORMRepository{db: tx}
-}
-
-// FindByID находит картридж по ID
-func (r *GORMRepository) FindByID(id string) (*models.Cartridge, error) {
-	return getCartridgeByID(r.db, id)
-}
-
-// Register регистрирует новый картридж (создание или обновление)
-func (r *GORMRepository) Register(id, model string) (*models.Cartridge, error) {
-	var cartridge models.Cartridge
-
-	// Транзакция для атомарности
-	err := r.db.Transaction(func(tx *gorm.DB) error {
-		// Создаём или находим картридж
-		result := tx.FirstOrCreate(&cartridge, models.Cartridge{ID: id}, map[string]interface{}{
-			"model":         model,
-			"status":        models.CartridgeStatusInUse,
-			"total_refills": 0,
-			"created_at":    time.Now(),
-		})
-
-		if result.Error != nil {
-			return fmt.Errorf("error.registration_failed: %w", result.Error)
-		}
-
-		// Если картридж уже существовал и модель отличается - обновляем
-		if result.RowsAffected == 0 && cartridge.Model != model && model != "" {
-			slog.Info("Обновление модели картриджа", "id", id, "old_model", cartridge.Model, "new_model", model)
-			if err := tx.Model(&cartridge).Update("model", model).Error; err != nil {
-				return fmt.Errorf("error.model_update_failed: %w", err)
-			}
-			cartridge.Model = model
-		}
-
-		// Сохраняем модель в справочник
-		if model != "" {
-			var cartridgeModel models.CartridgeModel
-			now := time.Now()
-
-			modelResult := tx.Where("name = ?", model).First(&cartridgeModel)
-			if modelResult.Error != nil && !errors.Is(modelResult.Error, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("error.model_lookup_failed: %w", modelResult.Error)
-			}
-
-			if errors.Is(modelResult.Error, gorm.ErrRecordNotFound) {
-				// Создаем новую модель
-				cartridgeModel = models.CartridgeModel{
-					Name:       model,
-					UsageCount: 1,
-					LastUsedAt: now,
-					CreatedAt:  now,
-				}
-				if err := tx.Create(&cartridgeModel).Error; err != nil {
-					return fmt.Errorf("error.model_creation_failed: %w", err)
-				}
-				slog.Info("Создана новая модель в справочнике", "name", model)
-			} else {
-				// Обновляем счетчик использования
-				if err := tx.Model(&cartridgeModel).Updates(map[string]interface{}{
-					"usage_count":  gorm.Expr("usage_count + 1"),
-					"last_used_at": now,
-				}).Error; err != nil {
-					return fmt.Errorf("error.model_usage_update_failed: %w", err)
-				}
-			}
-		}
-
-		// Создаем транзакцию регистрации
-		transaction := models.Transaction{
-			ID:          uuid.New().String(),
-			CartridgeID: cartridge.ID,
-			Type:        models.OperationTypeRegistration,
-			Timestamp:   time.Now().UTC(),
-			Comment:     "Регистрация картриджа",
-		}
-		return tx.Create(&transaction).Error
-	})
-
-	if err != nil {
-		return nil, status.Error(codes.Internal, "error.registration_failed")
+func cartridgeError(err error) error {
+	if errors.Is(err, models.ErrNotFound) {
+		return status.Error(codes.NotFound, "cartridge_not_found")
 	}
-
-	return &cartridge, nil
-}
-
-// Update обновляет существующий картридж
-func (r *GORMRepository) Update(cartridge *models.Cartridge) error {
-	return r.db.Save(cartridge).Error
-}
-
-// UpdateStatus обновляет статус картриджа
-func (r *GORMRepository) UpdateStatus(id string, status models.CartridgeStatus) error {
-	return r.db.Model(&models.Cartridge{}).Where("id = ?", id).Update("status", status).Error
-}
-
-// IncrementRefills увеличивает счётчик заправок
-func (r *GORMRepository) IncrementRefills(id string) error {
-	return r.db.Model(&models.Cartridge{}).Where("id = ?", id).Update("total_refills", gorm.Expr("total_refills + 1")).Error
-}
-
-// List возвращает список картриджей с пагинацией
-func (r *GORMRepository) List(search string, page, pageSize int32) ([]models.Cartridge, int64, error) {
-	var cartridges []models.Cartridge
-	var total int64
-
-	query := r.db.Model(&models.Cartridge{})
-
-	if search != "" {
-		query = query.Where("id LIKE ? OR model LIKE ?", "%"+search+"%", "%"+search+"%")
-	}
-
-	if err := query.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-
-	offset, limit := calculatePagination(page, pageSize)
-
-	result := query.Offset(offset).Limit(limit).Find(&cartridges)
-	if result.Error != nil {
-		return nil, 0, result.Error
-	}
-
-	return cartridges, total, nil
-}
-
-// ListWithStatus возвращает список картриджей с пагинацией и фильтром по статусу
-func (r *GORMRepository) ListWithStatus(search string, status models.CartridgeStatus, page, pageSize int32) ([]models.Cartridge, int64, error) {
-	var cartridges []models.Cartridge
-	var total int64
-
-	query := r.db.Model(&models.Cartridge{})
-
-	if search != "" {
-		query = query.Where("id LIKE ? OR model LIKE ?", "%"+search+"%", "%"+search+"%")
-	}
-
-	if status != "" {
-		query = query.Where("status = ?", status)
-	}
-
-	if err := query.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-
-	offset, limit := calculatePagination(page, pageSize)
-
-	result := query.Offset(offset).Limit(limit).Find(&cartridges)
-	if result.Error != nil {
-		return nil, 0, result.Error
-	}
-
-	return cartridges, total, nil
-}
-
-// getCartridgeByID извлекает картридж по ID с обработкой ошибок
-func getCartridgeByID(tx *gorm.DB, id string) (*models.Cartridge, error) {
-	var cartridge models.Cartridge
-	if err := tx.First(&cartridge, "id = ?", id).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return nil, status.Error(codes.NotFound, "cartridge_not_found")
-		}
-		return nil, status.Error(codes.Internal, "error.internal")
-	}
-	return &cartridge, nil
+	return status.Error(codes.Internal, "error.internal")
 }
 
 const maxProtoInt32 = int64(^uint32(0) >> 1)
@@ -329,22 +137,20 @@ func NewCartridgeServiceServer(repo CartridgeRepository, m *metrics.Metrics) *Ca
 func (s *CartridgeServiceServer) RegisterCartridge(ctx context.Context, req *proto.RegisterCartridgeRequest) (*proto.Cartridge, error) {
 	slog.Info("Регистрация картриджа", "id", req.Id, "model", req.Model)
 
-	cartridge, err := s.repo.Register(req.Id, req.Model)
+	cartridge, err := s.repo.Register(ctx, req.Id, req.Model)
 	if err != nil {
-		return nil, err
+		return nil, status.Error(codes.Internal, "error.registration_failed")
 	}
-
 	s.metrics.RecordCartridgeRegistration()
 	return toProtoCartridge(cartridge), nil
 }
 
 // GetCartridge получает информацию о картридже
 func (s *CartridgeServiceServer) GetCartridge(ctx context.Context, req *proto.GetCartridgeRequest) (*proto.Cartridge, error) {
-	cartridge, err := s.repo.FindByID(req.Id)
+	cartridge, err := s.repo.FindByID(ctx, req.Id)
 	if err != nil {
-		return nil, err
+		return nil, cartridgeError(err)
 	}
-
 	return toProtoCartridge(cartridge), nil
 }
 
@@ -356,7 +162,8 @@ func (s *CartridgeServiceServer) ListCartridges(ctx context.Context, req *proto.
 		cartridgeStatus = fromProtoStatus(req.Status)
 	}
 
-	cartridges, total, err := s.repo.ListWithStatus(req.Search, cartridgeStatus, req.Page, req.PageSize)
+	offset, limit := calculatePagination(req.Page, req.PageSize)
+	cartridges, total, err := s.repo.List(ctx, req.Search, cartridgeStatus, offset, limit)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "error.internal")
 	}
@@ -428,18 +235,18 @@ func fromProtoStatus(s proto.CartridgeStatus) models.CartridgeStatus {
 // OperationServiceServer реализует сервис операций
 type OperationServiceServer struct {
 	proto.UnimplementedOperationServiceServer
-	db       *gorm.DB
+	repo     OperationRepository
 	customer string
 	supplier string
 	metrics  *metrics.Metrics
 }
 
 // NewOperationServiceServer создает новый сервис операций
-func NewOperationServiceServer(db *gorm.DB, customer, supplier string, m *metrics.Metrics) *OperationServiceServer {
+func NewOperationServiceServer(repo OperationRepository, customer, supplier string, m *metrics.Metrics) *OperationServiceServer {
 	if m == nil {
 		m = metrics.NewMetrics()
 	}
-	return &OperationServiceServer{db: db, customer: customer, supplier: supplier, metrics: m}
+	return &OperationServiceServer{repo: repo, customer: customer, supplier: supplier, metrics: m}
 }
 
 // SendToRefill отправляет картридж на заправку
@@ -458,10 +265,10 @@ func (s *OperationServiceServer) SendToRefill(ctx context.Context, req *proto.Se
 		return nil, status.Error(codes.InvalidArgument, "error.comment_too_long")
 	}
 
-	cartridge, err := getCartridgeByID(s.db, req.CartridgeId)
+	cartridge, err := s.repo.FindByID(ctx, req.CartridgeId)
 	if err != nil {
 		s.metrics.RecordCartridgeOperation(metrics.OperationSendToRefill, metrics.OpStatusFailed)
-		return nil, err
+		return nil, cartridgeError(err)
 	}
 
 	// Проверяем валидность перехода
@@ -470,36 +277,16 @@ func (s *OperationServiceServer) SendToRefill(ctx context.Context, req *proto.Se
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 
-	// Compare-and-set keeps simultaneous send requests from both succeeding.
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&models.Cartridge{}).
-			Where("id = ? AND status = ?", cartridge.ID, models.CartridgeStatusInUse).
-			Update("status", models.CartridgeStatusRefilling)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return status.Error(codes.FailedPrecondition, "error.state_changed")
-		}
-
-		// Создаем транзакцию операции
-		transaction := models.Transaction{
-			ID:          uuid.New().String(),
-			CartridgeID: cartridge.ID,
-			Type:        models.OperationTypeSendToRefill,
-			Timestamp:   time.Now().UTC(),
-			Comment:     req.Comment,
-		}
-		return tx.Create(&transaction).Error
+	now := time.Now().UTC()
+	_, err = s.repo.ApplyOperation(ctx, models.CartridgeStatusInUse, models.CartridgeStatusRefilling, models.Transaction{
+		CartridgeID: cartridge.ID, Type: models.OperationTypeSendToRefill, Timestamp: now, Comment: req.Comment,
 	})
-
+	if errors.Is(err, models.ErrConflict) {
+		return nil, status.Error(codes.FailedPrecondition, "error.state_changed")
+	}
 	if err != nil {
-		if grpcStatus, ok := status.FromError(err); ok && grpcStatus.Code() == codes.FailedPrecondition {
-			return nil, err
-		}
 		return nil, status.Error(codes.Internal, "error.send_failed")
 	}
-
 	cartridge.Status = models.CartridgeStatusRefilling
 	s.metrics.RecordCartridgeOperation(metrics.OperationSendToRefill, metrics.OpStatusSuccess)
 	s.metrics.RecordCartridgeStateTransition(metrics.StatusInUse, metrics.StatusRefilling)
@@ -522,10 +309,10 @@ func (s *OperationServiceServer) ReceiveFromRefill(ctx context.Context, req *pro
 		return nil, status.Error(codes.InvalidArgument, "error.comment_too_long")
 	}
 
-	cartridge, err := getCartridgeByID(s.db, req.CartridgeId)
+	cartridge, err := s.repo.FindByID(ctx, req.CartridgeId)
 	if err != nil {
 		s.metrics.RecordCartridgeOperation(metrics.OperationReceiveFromRefill, metrics.OpStatusFailed)
-		return nil, err
+		return nil, cartridgeError(err)
 	}
 
 	// Проверяем валидность перехода
@@ -534,43 +321,16 @@ func (s *OperationServiceServer) ReceiveFromRefill(ctx context.Context, req *pro
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 
-	var duration time.Duration
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Обновляем статус и инкрементируем счетчик заправок
-		updates := map[string]interface{}{
-			"status":        models.CartridgeStatusInUse,
-			"total_refills": gorm.Expr("total_refills + 1"),
-		}
-		if err := tx.Model(&cartridge).Updates(updates).Error; err != nil {
-			return err
-		}
-
-		// Создаем транзакцию операции
-		transaction := models.Transaction{
-			ID:          uuid.New().String(),
-			CartridgeID: cartridge.ID,
-			Type:        models.OperationTypeReceiveFromRefill,
-			Timestamp:   time.Now().UTC(),
-			Comment:     req.Comment,
-		}
-		if err := tx.Create(&transaction).Error; err != nil {
-			return err
-		}
-		// После записи SQLite удерживает блокировку до commit. Следующий цикл
-		// ещё не начался, а предыдущий приём исключает повторный учёт отправки.
-		var previous models.Transaction
-		if err := tx.Where("cartridge_id = ? AND id <> ? AND type IN ?", cartridge.ID, transaction.ID,
-			[]models.OperationType{models.OperationTypeSendToRefill, models.OperationTypeReceiveFromRefill}).
-			Order("timestamp DESC, rowid DESC").Take(&previous).Error; err == nil && previous.Type == models.OperationTypeSendToRefill {
-			duration = transaction.Timestamp.Sub(previous.Timestamp)
-		}
-		return nil
+	now := time.Now().UTC()
+	duration, err := s.repo.ApplyOperation(ctx, cartridge.Status, models.CartridgeStatusInUse, models.Transaction{
+		CartridgeID: cartridge.ID, Type: models.OperationTypeReceiveFromRefill, Timestamp: now, Comment: req.Comment,
 	})
-
+	if errors.Is(err, models.ErrConflict) {
+		return nil, status.Error(codes.FailedPrecondition, "error.state_changed")
+	}
 	if err != nil {
 		return nil, status.Error(codes.Internal, "error.receive_failed")
 	}
-
 	s.metrics.RecordCartridgeRefill()
 	s.metrics.RecordCartridgeOperation(metrics.OperationReceiveFromRefill, metrics.OpStatusSuccess)
 	s.metrics.RecordCartridgeStateTransition(metrics.StatusRefilling, metrics.StatusInUse)
@@ -579,12 +339,11 @@ func (s *OperationServiceServer) ReceiveFromRefill(ctx context.Context, req *pro
 	}
 
 	// Перечитываем картридж для получения актуального счетчика
-	var updatedCartridge models.Cartridge
-	if err := s.db.WithContext(ctx).First(&updatedCartridge, "id = ?", req.CartridgeId).Error; err != nil {
+	updated, err := s.repo.FindByID(ctx, req.CartridgeId)
+	if err != nil {
 		return nil, status.Error(codes.Internal, "error.internal")
 	}
-
-	return toProtoCartridge(&updatedCartridge), nil
+	return toProtoCartridge(updated), nil
 }
 
 // RetireCartridge утилизирует картридж
@@ -603,10 +362,10 @@ func (s *OperationServiceServer) RetireCartridge(ctx context.Context, req *proto
 		return nil, status.Error(codes.InvalidArgument, "error.comment_too_long")
 	}
 
-	cartridge, err := getCartridgeByID(s.db, req.CartridgeId)
+	cartridge, err := s.repo.FindByID(ctx, req.CartridgeId)
 	if err != nil {
 		s.metrics.RecordCartridgeOperation(metrics.OperationRetirement, metrics.OpStatusFailed)
-		return nil, err
+		return nil, cartridgeError(err)
 	}
 
 	oldStatus := metrics.StatusInUse
@@ -620,34 +379,16 @@ func (s *OperationServiceServer) RetireCartridge(ctx context.Context, req *proto
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 
-	now := time.Now()
-
-	// Транзакция БД
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Обновляем статус и дату утилизации
-		updates := map[string]interface{}{
-			"status":     models.CartridgeStatusRetired,
-			"retired_at": now,
-		}
-		if err := tx.Model(&cartridge).Updates(updates).Error; err != nil {
-			return err
-		}
-
-		// Создаем транзакцию операции
-		transaction := models.Transaction{
-			ID:          uuid.New().String(),
-			CartridgeID: cartridge.ID,
-			Type:        models.OperationTypeRetirement,
-			Timestamp:   now,
-			Comment:     req.Comment,
-		}
-		return tx.Create(&transaction).Error
+	now := time.Now().UTC()
+	_, err = s.repo.ApplyOperation(ctx, cartridge.Status, models.CartridgeStatusRetired, models.Transaction{
+		CartridgeID: cartridge.ID, Type: models.OperationTypeRetirement, Timestamp: now, Comment: req.Comment,
 	})
-
+	if errors.Is(err, models.ErrConflict) {
+		return nil, status.Error(codes.FailedPrecondition, "error.state_changed")
+	}
 	if err != nil {
 		return nil, status.Error(codes.Internal, "error.retire_failed")
 	}
-
 	cartridge.Status = models.CartridgeStatusRetired
 	cartridge.RetiredAt = &now
 	s.metrics.RecordCartridgeOperation(metrics.OperationRetirement, metrics.OpStatusSuccess)
@@ -657,10 +398,8 @@ func (s *OperationServiceServer) RetireCartridge(ctx context.Context, req *proto
 
 // GetCartridgeHistory возвращает историю операций картриджа
 func (s *OperationServiceServer) GetCartridgeHistory(ctx context.Context, req *proto.GetCartridgeHistoryRequest) (*proto.GetCartridgeHistoryResponse, error) {
-	var transactions []models.Transaction
-	result := s.db.WithContext(ctx).Where("cartridge_id = ?", req.CartridgeId).Order("timestamp DESC").Find(&transactions)
-
-	if result.Error != nil {
+	transactions, err := s.repo.History(ctx, req.CartridgeId, true)
+	if err != nil {
 		return nil, status.Error(codes.Internal, "error.history_failed")
 	}
 
@@ -677,11 +416,12 @@ func (s *OperationServiceServer) GetCartridgeHistory(ctx context.Context, req *p
 // GenerateAct генерирует акт выдачи картриджей на заправку
 func (s *OperationServiceServer) GenerateAct(ctx context.Context, req *proto.GenerateActRequest) (*wrapperspb.BytesValue, error) {
 	var cartridges []models.Cartridge
+	var err error
 	var ids []string
 
 	if len(req.CartridgeIds) == 0 {
 		// Генерируем акт для всех картриджей, которые сейчас находятся на заправке
-		if err := s.db.WithContext(ctx).Where("status = ?", models.CartridgeStatusRefilling).Find(&cartridges).Error; err != nil {
+		if cartridges, err = s.repo.RefillingCartridges(ctx); err != nil {
 			return nil, status.Error(codes.Internal, "error.internal")
 		}
 		if len(cartridges) == 0 {
@@ -693,7 +433,7 @@ func (s *OperationServiceServer) GenerateAct(ctx context.Context, req *proto.Gen
 		}
 	} else {
 		ids = req.CartridgeIds
-		if err := s.db.WithContext(ctx).Where("id IN ?", ids).Find(&cartridges).Error; err != nil {
+		if cartridges, err = s.repo.CartridgesByID(ctx, ids); err != nil {
 			return nil, status.Error(codes.Internal, "error.internal")
 		}
 		if len(cartridges) != len(ids) {
@@ -703,17 +443,16 @@ func (s *OperationServiceServer) GenerateAct(ctx context.Context, req *proto.Gen
 
 	slog.Info("Генерация акта выдачи", "cartridge_count", len(ids))
 
-	var latestSend models.Transaction
-	if err := s.db.WithContext(ctx).Where("cartridge_id IN ? AND type = ?", ids, models.OperationTypeSendToRefill).
-		Order("timestamp DESC").First(&latestSend).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	latestSend, err := s.repo.LatestSend(ctx, ids)
+	if err != nil {
+		if errors.Is(err, models.ErrNotFound) {
 			return nil, status.Error(codes.NotFound, "error.act_no_send_records")
 		}
 		return nil, status.Error(codes.Internal, "error.act_date_failed")
 	}
 
 	lang := i18n.GetLanguageFromContext(ctx)
-	content := generateActHTML(cartridges, latestSend.Timestamp.Format("02.01.2006"), s.customer, s.supplier, lang)
+	content := generateActHTML(cartridges, latestSend.Format("02.01.2006"), s.customer, s.supplier, lang)
 
 	return &wrapperspb.BytesValue{Value: []byte(content)}, nil
 }
@@ -748,39 +487,23 @@ func toProtoOperationType(t models.OperationType) proto.OperationType {
 // AnalyticsServiceServer реализует сервис аналитики
 type AnalyticsServiceServer struct {
 	proto.UnimplementedAnalyticsServiceServer
-	db *gorm.DB
+	repo AnalyticsRepository
 }
 
 // NewAnalyticsServiceServer создает новый сервис аналитики
-func NewAnalyticsServiceServer(db *gorm.DB, _ *metrics.Metrics) *AnalyticsServiceServer {
-	return &AnalyticsServiceServer{db: db}
+func NewAnalyticsServiceServer(repo AnalyticsRepository, _ *metrics.Metrics) *AnalyticsServiceServer {
+	return &AnalyticsServiceServer{repo: repo}
 }
 
 // GetRefillsStats возвращает статистику заправок за период
 func (s *AnalyticsServiceServer) GetRefillsStats(ctx context.Context, req *proto.RefillsStatsRequest) (*proto.RefillsStatsResponse, error) {
-	var count int64
-	var uniqueCartridges int64
-
 	startTime := req.PeriodStart.AsTime().UTC()
 	endTime := req.PeriodEnd.AsTime().UTC()
 
-	// Считаем количество операций приема с заправки
-	countQuery := s.db.WithContext(ctx).Model(&models.Transaction{}).
-		Where("type = ? AND timestamp BETWEEN ? AND ?",
-			models.OperationTypeReceiveFromRefill, startTime, endTime)
-	if err := countQuery.Count(&count).Error; err != nil {
+	count, uniqueCartridges, err := s.repo.RefillCounts(ctx, startTime, endTime)
+	if err != nil {
 		return nil, status.Error(codes.Internal, "error.stats_failed")
 	}
-
-	// Считаем уникальные картриджи
-	distinctQuery := s.db.WithContext(ctx).Model(&models.Transaction{}).
-		Distinct("cartridge_id").
-		Where("type = ? AND timestamp BETWEEN ? AND ?",
-			models.OperationTypeReceiveFromRefill, startTime, endTime)
-	if err := distinctQuery.Count(&uniqueCartridges).Error; err != nil {
-		return nil, status.Error(codes.Internal, "error.stats_failed")
-	}
-
 	slog.Info("Получение статистики заправок",
 		"total_refills", count,
 		"unique_cartridges", uniqueCartridges,
@@ -804,44 +527,27 @@ func (s *AnalyticsServiceServer) GetRefillsStats(ctx context.Context, req *proto
 
 // GetGlobalStats возвращает общую статистику
 func (s *AnalyticsServiceServer) GetGlobalStats(ctx context.Context, req *proto.GlobalStatsRequest) (*proto.GlobalStatsResponse, error) {
-	var totalCartridges, inUse, refilling, retired int64
-	var totalRefillsAllTime int32
-
-	if err := s.db.WithContext(ctx).Model(&models.Cartridge{}).Count(&totalCartridges).Error; err != nil {
+	stats, err := s.repo.GlobalStats(ctx)
+	if err != nil {
 		return nil, status.Error(codes.Internal, "error.stats_failed")
 	}
-	if err := s.db.WithContext(ctx).Model(&models.Cartridge{}).Where("status = ?", models.CartridgeStatusInUse).Count(&inUse).Error; err != nil {
-		return nil, status.Error(codes.Internal, "error.stats_failed")
-	}
-	if err := s.db.WithContext(ctx).Model(&models.Cartridge{}).Where("status = ?", models.CartridgeStatusRefilling).Count(&refilling).Error; err != nil {
-		return nil, status.Error(codes.Internal, "error.stats_failed")
-	}
-	if err := s.db.WithContext(ctx).Model(&models.Cartridge{}).Where("status = ?", models.CartridgeStatusRetired).Count(&retired).Error; err != nil {
-		return nil, status.Error(codes.Internal, "error.stats_failed")
-	}
-
-	var totalRefills int64
-	if err := s.db.WithContext(ctx).Model(&models.Cartridge{}).Select("COALESCE(SUM(total_refills), 0)").Scan(&totalRefills).Error; err != nil {
-		return nil, status.Error(codes.Internal, "error.stats_failed")
-	}
-	if totalRefills > int64(^uint32(0)>>1) || totalRefills < 0 {
-		return nil, status.Error(codes.OutOfRange, "error.out_of_range")
-	}
-	totalRefillsAllTime = int32(totalRefills)
-
-	totalCartridges32, ok := safeInt32FromInt64(totalCartridges)
+	totalRefillsAllTime, ok := safeInt32FromInt64(stats.Refills)
 	if !ok {
 		return nil, status.Error(codes.OutOfRange, "error.out_of_range")
 	}
-	inUse32, ok := safeInt32FromInt64(inUse)
+	totalCartridges32, ok := safeInt32FromInt64(stats.Total)
 	if !ok {
 		return nil, status.Error(codes.OutOfRange, "error.out_of_range")
 	}
-	refilling32, ok := safeInt32FromInt64(refilling)
+	inUse32, ok := safeInt32FromInt64(stats.InUse)
 	if !ok {
 		return nil, status.Error(codes.OutOfRange, "error.out_of_range")
 	}
-	retired32, ok := safeInt32FromInt64(retired)
+	refilling32, ok := safeInt32FromInt64(stats.Refilling)
+	if !ok {
+		return nil, status.Error(codes.OutOfRange, "error.out_of_range")
+	}
+	retired32, ok := safeInt32FromInt64(stats.Retired)
 	if !ok {
 		return nil, status.Error(codes.OutOfRange, "error.out_of_range")
 	}
@@ -867,13 +573,8 @@ func (s *AnalyticsServiceServer) ExportRefillsStats(ctx context.Context, req *pr
 	slog.Info("Экспорт статистики заправок", "format", format, "period_start", startTime, "period_end", endTime)
 
 	// Получаем транзакции заправок за период
-	var transactions []models.Transaction
-	query := s.db.WithContext(ctx).Where("type = ? AND timestamp BETWEEN ? AND ?",
-		models.OperationTypeReceiveFromRefill, startTime, endTime).
-		Order("timestamp ASC").
-		Find(&transactions)
-
-	if query.Error != nil {
+	transactions, err := s.repo.Refills(ctx, startTime, endTime)
+	if err != nil {
 		return nil, status.Error(codes.Internal, "error.export_failed")
 	}
 
@@ -894,8 +595,9 @@ func (s *AnalyticsServiceServer) ExportRefillsStats(ctx context.Context, req *pr
 	for id := range cartridgeRefills {
 		ids = append(ids, id)
 	}
-	var cartridges []models.Cartridge
-	if err := s.db.WithContext(ctx).Where("id IN ?", ids).Find(&cartridges).Error; err != nil {
+	slices.Sort(ids)
+	cartridges, err := s.repo.CartridgesByID(ctx, ids)
+	if err != nil {
 		return nil, status.Error(codes.Internal, "error.internal")
 	}
 	cartridgeByID := make(map[string]models.Cartridge, len(cartridges))
@@ -911,8 +613,8 @@ func (s *AnalyticsServiceServer) ExportRefillsStats(ctx context.Context, req *pr
 	}
 
 	statsSlice := make([]CartridgeStats, 0, len(cartridgeRefills))
-	for _, stats := range cartridgeRefills {
-		statsSlice = append(statsSlice, *stats)
+	for _, id := range ids {
+		statsSlice = append(statsSlice, *cartridgeRefills[id])
 	}
 
 	// Генерируем контент в зависимости от формата
@@ -1067,10 +769,8 @@ func (s *OperationServiceServer) ExportCartridgeHistory(ctx context.Context, req
 	slog.Info("Экспорт истории картриджа", "cartridge_id", req.CartridgeId, "format", format)
 
 	// Получаем историю
-	var transactions []models.Transaction
-	result := s.db.WithContext(ctx).Where("cartridge_id = ?", req.CartridgeId).Order("timestamp ASC").Find(&transactions)
-
-	if result.Error != nil {
+	transactions, err := s.repo.History(ctx, req.CartridgeId, false)
+	if err != nil {
 		return nil, status.Error(codes.Internal, "error.history_failed")
 	}
 
@@ -1166,40 +866,21 @@ func (s *HealthServiceServer) Check(ctx context.Context, _ *emptypb.Empty) (*emp
 // ModelServiceServer реализует сервис управления моделями картриджей
 type ModelServiceServer struct {
 	proto.UnimplementedModelServiceServer
-	db *gorm.DB
+	repo ModelRepository
 }
 
 // NewModelServiceServer создает новый сервис управления моделями
-func NewModelServiceServer(db *gorm.DB) *ModelServiceServer {
-	return &ModelServiceServer{db: db}
+func NewModelServiceServer(repo ModelRepository) *ModelServiceServer {
+	return &ModelServiceServer{repo: repo}
 }
 
 // ListModels возвращает список моделей картриджей
 func (s *ModelServiceServer) ListModels(ctx context.Context, req *proto.ListModelsRequest) (*proto.ListModelsResponse, error) {
-	var cartridgeModels []models.CartridgeModel
-	var total int64
-
-	query := s.db.WithContext(ctx).Model(&models.CartridgeModel{})
-
-	// Поиск по названию
-	if req.Search != "" {
-		query = query.Where("name LIKE ?", "%"+req.Search+"%")
-	}
-
-	// Общее количество
-	if err := query.Count(&total).Error; err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при подсчете моделей: %v", err)
-	}
-
-	// Пагинация
 	offset, limit := calculatePagination(req.Page, req.PageSize)
-
-	// Сортировка по популярности
-	result := query.Order("usage_count DESC, name ASC").Offset(offset).Limit(limit).Find(&cartridgeModels)
-	if result.Error != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при получении списка моделей: %v", result.Error)
+	cartridgeModels, total, err := s.repo.ListModels(ctx, req.Search, offset, limit)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "ошибка при получении списка моделей")
 	}
-
 	protoModels := make([]*proto.ModelItem, len(cartridgeModels))
 	for i, m := range cartridgeModels {
 		protoModels[i] = toProtoModelItem(&m)
@@ -1225,32 +906,11 @@ func (s *ModelServiceServer) UpsertModel(ctx context.Context, req *proto.UpsertM
 
 	slog.Info("Upsert модели картриджа", "name", name)
 
-	var model models.CartridgeModel
-
-	// Пытаемся найти существующую модель
-	result := s.db.WithContext(ctx).Where("name = ?", name).First(&model)
-
-	if result.Error == gorm.ErrRecordNotFound {
-		// Создаем новую модель
-		now := time.Now()
-		model = models.CartridgeModel{
-			Name:       name,
-			UsageCount: 0,
-			LastUsedAt: now,
-			CreatedAt:  now,
-		}
-
-		if err := s.db.WithContext(ctx).Create(&model).Error; err != nil {
-			return nil, status.Errorf(codes.Internal, "ошибка при создании модели: %v", err)
-		}
-
-		slog.Info("Создана новая модель картриджа", "id", model.ID, "name", name)
-	} else if result.Error != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка при поиске модели: %v", result.Error)
+	model, err := s.repo.UpsertModel(ctx, name)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "ошибка при создании модели")
 	}
-	// Если модель найдена - возвращаем существующую
-
-	return toProtoModelItem(&model), nil
+	return toProtoModelItem(model), nil
 }
 
 // toProtoModelItem конвертирует модель БД в proto сообщение

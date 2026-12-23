@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -28,6 +29,7 @@ import (
 	"github.com/mioxin/kartg/internal/i18n"
 	"github.com/mioxin/kartg/internal/metrics"
 	"github.com/mioxin/kartg/internal/models"
+	repository "github.com/mioxin/kartg/internal/repository/gorm"
 	"github.com/mioxin/kartg/internal/service"
 )
 
@@ -39,6 +41,7 @@ var (
 
 // Config содержит конфигурацию сервера
 type Config struct {
+	DBDriver            string
 	DBPath              string
 	GRPCPort            string
 	HTTPPort            string
@@ -111,6 +114,7 @@ func loadConfig() *Config {
 	}
 
 	return &Config{
+		DBDriver:            getEnv("DB_DRIVER", ""),
 		DBPath:              *dbPath,
 		GRPCPort:            *grpcPort,
 		HTTPPort:            *httpPort,
@@ -163,14 +167,19 @@ func validateConfig(cfg *Config) error {
 	return nil
 }
 
+type bootstrapUsers interface {
+	LookupIncludingDeleted(ctx context.Context, name string) (*models.User, error)
+	CreateUser(context.Context, *models.User) error
+	InitializePassword(ctx context.Context, id uint, hash string) error
+}
+
 // createDefaultAdmin создает пользователя admin с паролем из CLI (если указан)
-func createDefaultAdmin(db *gorm.DB, adminPassword string) error {
-	var admin models.User
-	result := db.Unscoped().Where("username = ?", "admin").First(&admin)
-	if result.Error != nil && result.Error != gorm.ErrRecordNotFound {
-		return fmt.Errorf("failed to find admin user: %w", result.Error)
+func createDefaultAdmin(ctx context.Context, users bootstrapUsers, adminPassword string) error {
+	admin, err := users.LookupIncludingDeleted(ctx, "admin")
+	if err != nil && !errors.Is(err, models.ErrNotFound) {
+		return fmt.Errorf("failed to find admin user: %w", err)
 	}
-	if result.Error == gorm.ErrRecordNotFound {
+	if errors.Is(err, models.ErrNotFound) {
 		if adminPassword == "" {
 			return fmt.Errorf("ADMIN_PASSWORD is required to create the admin account")
 		}
@@ -181,8 +190,8 @@ func createDefaultAdmin(db *gorm.DB, adminPassword string) error {
 		if err != nil {
 			return fmt.Errorf("failed to hash admin password: %w", err)
 		}
-		admin = models.User{Username: "admin", Password: string(hashedPassword), FullName: "Administrator", Role: "admin"}
-		if err := db.Create(&admin).Error; err != nil {
+		admin = &models.User{Username: "admin", Password: string(hashedPassword), FullName: "Administrator", Role: "admin"}
+		if err := users.CreateUser(ctx, admin); err != nil {
 			return fmt.Errorf("failed to create admin user: %w", err)
 		}
 		slog.Info("✅ Создан пользователь admin с начальным паролем")
@@ -204,22 +213,8 @@ func createDefaultAdmin(db *gorm.DB, adminPassword string) error {
 	if err != nil {
 		return fmt.Errorf("failed to hash admin password: %w", err)
 	}
-	result = db.Model(&models.User{}).Where("id = ? AND password = ?", admin.ID, "").Updates(map[string]interface{}{
-		"password":         string(hashedPassword),
-		"password_version": gorm.Expr("password_version + 1"),
-	})
-	if result.Error != nil {
-		return fmt.Errorf("failed to initialize admin password: %w", result.Error)
-	}
-	if result.RowsAffected == 0 {
-		var initialized models.User
-		if err := db.First(&initialized, admin.ID).Error; err != nil {
-			return fmt.Errorf("failed to verify admin initialization: %w", err)
-		}
-		if initialized.Password == "" {
-			return fmt.Errorf("admin account was not initialized")
-		}
-		return nil
+	if err := users.InitializePassword(ctx, admin.ID, string(hashedPassword)); err != nil {
+		return fmt.Errorf("failed to initialize admin password: %w", err)
 	}
 	slog.Info("✅ Установлен начальный пароль для admin")
 
@@ -227,17 +222,17 @@ func createDefaultAdmin(db *gorm.DB, adminPassword string) error {
 }
 
 // createDefaultUser создает пользователя user с пустым паролем
-func createDefaultUser(db *gorm.DB) error {
+func createDefaultUser(ctx context.Context, users bootstrapUsers) error {
 	if getEnv("KARTG_ENV", "") == "production" {
 		return nil
 	}
 
-	var count int64
-	if err := db.Unscoped().Model(&models.User{}).Where("username = ?", "user").Count(&count).Error; err != nil {
-		return fmt.Errorf("failed to check legacy user: %w", err)
-	}
-	if count > 0 {
+	_, err := users.LookupIncludingDeleted(ctx, "user")
+	if err == nil {
 		return nil
+	}
+	if !errors.Is(err, models.ErrNotFound) {
+		return fmt.Errorf("failed to check legacy user: %w", err)
 	}
 	user := models.User{
 		Username: "user",
@@ -245,7 +240,7 @@ func createDefaultUser(db *gorm.DB) error {
 		FullName: "User",
 		Role:     "user",
 	}
-	if err := db.Create(&user).Error; err != nil {
+	if err := users.CreateUser(ctx, &user); err != nil {
 		return fmt.Errorf("failed to create user user: %w", err)
 	}
 	slog.Info("✅ Создан пользователь user (без пароля)")
@@ -254,7 +249,8 @@ func createDefaultUser(db *gorm.DB) error {
 
 // initDatabase инициализирует подключение к базе данных и выполняет миграцию
 func initDatabase(cfg *Config, m *metrics.Metrics) (*gorm.DB, error) {
-	db, err := database.New(database.Config{
+	db, err := database.Open(database.Config{
+		Driver:   cfg.DBDriver,
 		DBPath:   cfg.DBPath,
 		LogLevel: cfg.LogLevel,
 		Metrics:  m,
@@ -264,7 +260,8 @@ func initDatabase(cfg *Config, m *metrics.Metrics) (*gorm.DB, error) {
 	}
 
 	// Выполняем миграцию моделей
-	if err := db.AutoMigrate(&models.Cartridge{}, &models.Transaction{}, &models.User{}, &models.CartridgeModel{}); err != nil {
+	if err := database.Migrate(context.Background(), db); err != nil {
+		_ = database.Close(db)
 		return nil, fmt.Errorf("ошибка миграции моделей: %w", err)
 	}
 
@@ -272,14 +269,14 @@ func initDatabase(cfg *Config, m *metrics.Metrics) (*gorm.DB, error) {
 }
 
 // initDefaultUsers создает пользователей по умолчанию
-func initDefaultUsers(db *gorm.DB, adminPassword string) error {
+func initDefaultUsers(ctx context.Context, users bootstrapUsers, adminPassword string) error {
 	// Создаем пользователя admin по умолчанию (с паролем из CLI если указан)
-	if err := createDefaultAdmin(db, adminPassword); err != nil {
+	if err := createDefaultAdmin(ctx, users, adminPassword); err != nil {
 		return fmt.Errorf("ошибка создания пользователя admin: %w", err)
 	}
 
 	// Создаем пользователя user по умолчанию
-	if err := createDefaultUser(db); err != nil {
+	if err := createDefaultUser(ctx, users); err != nil {
 		return fmt.Errorf("ошибка создания пользователя user: %w", err)
 	}
 
@@ -293,12 +290,12 @@ func streamRecoveryInterceptor(srv any, stream grpc.ServerStream, info *grpc.Str
 	return err
 }
 
-func grpcInterceptors(cfg *Config, db *gorm.DB, m *metrics.Metrics) ([]grpc.UnaryServerInterceptor, []grpc.StreamServerInterceptor) {
+func grpcInterceptors(cfg *Config, users service.UserStateReader, m *metrics.Metrics) ([]grpc.UnaryServerInterceptor, []grpc.StreamServerInterceptor) {
 	return []grpc.UnaryServerInterceptor{
 		service.RecoveryInterceptor,
 		m.ServerUnaryInterceptor(),
 		service.LoggingInterceptor,
-		service.AuthInterceptor([]byte(cfg.JWTSecret), db),
+		service.AuthInterceptor([]byte(cfg.JWTSecret), users),
 		// Внутренний recovery позволяет метрикам учесть панику обработчика как Internal.
 		service.RecoveryInterceptor,
 	}, []grpc.StreamServerInterceptor{
@@ -329,17 +326,15 @@ func startMetrics(addr string, m *metrics.Metrics, errs chan<- error) (*http.Ser
 // runServers запускает gRPC и HTTP серверы
 func runServers(ctx context.Context, cfg *Config, db *gorm.DB, m *metrics.Metrics) (<-chan error, <-chan error, func(), error) {
 	// Создаем сервис авторизации с безопасным JWT secret
+	repo := repository.New(db)
 	authService := service.NewAuthServiceServer(service.AuthConfig{
-		DB:         db,
+		Users:      repo,
 		JWTSecret:  cfg.JWTSecret,
 		TokenHours: 24,
 	})
 
-	// Создаем репозиторий для соблюдения DIP
-	cartridgeRepo := service.NewGORMRepository(db)
-
 	// Создаем gRPC сервер с interceptors и keepalive
-	unary, stream := grpcInterceptors(cfg, db, m)
+	unary, stream := grpcInterceptors(cfg, repo, m)
 	grpcServer := grpc.NewServer(
 		grpc.ChainUnaryInterceptor(unary...),
 		grpc.ChainStreamInterceptor(stream...),
@@ -350,12 +345,12 @@ func runServers(ctx context.Context, cfg *Config, db *gorm.DB, m *metrics.Metric
 	)
 
 	// Регистрируем сервисы
-	proto.RegisterCartridgeServiceServer(grpcServer, service.NewCartridgeServiceServer(cartridgeRepo, m))
-	proto.RegisterOperationServiceServer(grpcServer, service.NewOperationServiceServer(db, cfg.Customer, cfg.Supplier, m))
-	proto.RegisterAnalyticsServiceServer(grpcServer, service.NewAnalyticsServiceServer(db, m))
+	proto.RegisterCartridgeServiceServer(grpcServer, service.NewCartridgeServiceServer(repo, m))
+	proto.RegisterOperationServiceServer(grpcServer, service.NewOperationServiceServer(repo, cfg.Customer, cfg.Supplier, m))
+	proto.RegisterAnalyticsServiceServer(grpcServer, service.NewAnalyticsServiceServer(repo, m))
 	proto.RegisterHealthServiceServer(grpcServer, service.NewHealthServiceServer())
 	proto.RegisterAuthServiceServer(grpcServer, authService)
-	proto.RegisterModelServiceServer(grpcServer, service.NewModelServiceServer(db))
+	proto.RegisterModelServiceServer(grpcServer, service.NewModelServiceServer(repo))
 
 	m.InitializeGRPCMetrics(grpcServer)
 
@@ -417,13 +412,7 @@ func runServers(ctx context.Context, cfg *Config, db *gorm.DB, m *metrics.Metric
 			HTTPAddress:         httpAddr,
 			WebRoot:             webRoot,
 			TrustedIngressPeers: cfg.TrustedIngressPeers,
-			ReadinessCheck: func() error {
-				sqlDB, err := db.DB()
-				if err != nil {
-					return err
-				}
-				return sqlDB.PingContext(ctx)
-			},
+			ReadinessCheck:      database.Readiness(ctx, db),
 		})
 		if err != nil {
 			slog.Error("Ошибка создания gateway", "error", err)
@@ -521,23 +510,32 @@ func main() {
 	}
 
 	slog.Info(fmt.Sprintf("Запуск сервера kartg \nversion: %s\ncommit: %s\nbuilt: %s\n", version, commit, buildDate),
-		"db_path", cfg.DBPath,
 		"grpc_port", cfg.GRPCPort,
 		"http_port", cfg.HTTPPort,
 		"log_level", cfg.LogLevel)
 
-	// Создаем метрики до инициализации БД
+	if err := serve(cfg); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func serve(cfg *Config) error {
 	m := metrics.NewMetrics()
 
 	// Инициализация базы данных
 	db, err := initDatabase(cfg, m)
 	if err != nil {
-		log.Fatalf("Не удалось подключиться к базе данных: %v", err)
+		return fmt.Errorf("не удалось подключиться к базе данных: %w", err)
 	}
+	defer func() {
+		if err := database.Close(db); err != nil {
+			slog.Error("Ошибка закрытия БД", "error", err)
+		}
+	}()
 
 	// Создание пользователей по умолчанию
-	if err := initDefaultUsers(db, cfg.AdminPassword); err != nil {
-		log.Fatalf("Ошибка создания пользователей: %v", err)
+	if err := initDefaultUsers(context.Background(), repository.New(db), cfg.AdminPassword); err != nil {
+		return fmt.Errorf("ошибка создания пользователей: %w", err)
 	}
 
 	// Контекст для graceful shutdown
@@ -547,12 +545,13 @@ func main() {
 	// Запуск серверов
 	grpcErr, httpErr, shutdown, err := runServers(ctx, cfg, db, m)
 	if err != nil {
-		log.Fatalf("Ошибка запуска серверов: %v", err)
+		return fmt.Errorf("ошибка запуска серверов: %w", err)
 	}
 
 	// Обработка сигналов завершения
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(quit)
 
 	// Ждем сигнала или ошибки
 	select {
@@ -569,6 +568,7 @@ func main() {
 	}
 
 	shutdown()
+	return nil
 }
 
 // getEnv возвращает значение переменной окружения или значение по умолчанию

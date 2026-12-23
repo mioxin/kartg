@@ -2,7 +2,6 @@ package metrics
 
 import (
 	"context"
-	"database/sql"
 	"log/slog"
 	"sync"
 	"time"
@@ -11,12 +10,16 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
+type StockReader interface {
+	Stock(context.Context) (map[models.CartridgeStatus]float64, error)
+}
+
 // stockCollector publishes only complete snapshots, including on concurrent scrapes.
 type stockCollector struct {
-	db   *sql.DB
-	desc *prometheus.Desc
-	mu   sync.Mutex
-	last map[models.CartridgeStatus]float64
+	reader StockReader
+	desc   *prometheus.Desc
+	mu     sync.Mutex
+	last   map[models.CartridgeStatus]float64
 }
 
 func (s *stockCollector) Describe(ch chan<- *prometheus.Desc) { ch <- s.desc }
@@ -24,7 +27,9 @@ func (s *stockCollector) Describe(ch chan<- *prometheus.Desc) { ch <- s.desc }
 func (s *stockCollector) Collect(ch chan<- prometheus.Metric) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	counts, err := s.read()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	counts, err := s.reader.Stock(ctx)
 	if err != nil {
 		slog.Warn("Не удалось обновить остатки картриджей", "error", err)
 	} else {
@@ -40,24 +45,4 @@ func (s *stockCollector) Collect(ch chan<- prometheus.Metric) {
 	} {
 		ch <- prometheus.MustNewConstMetric(s.desc, prometheus.GaugeValue, s.last[status], label)
 	}
-}
-
-func (s *stockCollector) read() (map[models.CartridgeStatus]float64, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	rows, err := s.db.QueryContext(ctx, "SELECT status, COUNT(*) FROM cartridges GROUP BY status")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	counts := make(map[models.CartridgeStatus]float64)
-	for rows.Next() {
-		var status models.CartridgeStatus
-		var n float64
-		if err := rows.Scan(&status, &n); err != nil {
-			return nil, err
-		}
-		counts[status] = n
-	}
-	return counts, rows.Err()
 }

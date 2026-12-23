@@ -5,29 +5,11 @@ import (
 	"testing"
 
 	"github.com/mioxin/kartg/api/proto"
-	"github.com/mioxin/kartg/internal/database"
 	"github.com/mioxin/kartg/internal/models"
-	"github.com/stretchr/testify/require"
+	repository "github.com/mioxin/kartg/internal/repository/gorm"
 	"github.com/stretchr/testify/suite"
 	"gorm.io/gorm"
 )
-
-func setupTestDBForSuite(t *testing.T) *gorm.DB {
-	t.Helper()
-
-	db, err := database.New(database.Config{DBPath: ":memory:", LogLevel: "error"})
-	require.NoError(t, err)
-
-	err = db.AutoMigrate(
-		&models.Cartridge{},
-		&models.Transaction{},
-		&models.CartridgeModel{},
-		&models.User{},
-	)
-	require.NoError(t, err)
-
-	return db
-}
 
 type AuthServiceSuite struct {
 	suite.Suite
@@ -37,24 +19,13 @@ type AuthServiceSuite struct {
 }
 
 func (s *AuthServiceSuite) SetupTest() {
-	s.db = setupTestDBForSuite(s.T())
+	s.db = setupTestDB(s.T())
 	s.auth = NewAuthServiceServer(AuthConfig{
-		DB:         s.db,
+		Users:      repository.New(s.db),
 		JWTSecret:  "test-secret-key-longer-than-32-characters",
 		TokenHours: 24,
 	})
 	s.context = context.Background()
-}
-
-func (s *AuthServiceSuite) TearDownTest() {
-	if s.db == nil {
-		return
-	}
-	sqlDB, err := s.db.DB()
-	s.Require().NoError(err)
-	if err := sqlDB.Close(); err != nil {
-		s.T().Errorf("Не удалось закрыть тестовую БД: %v", err)
-	}
 }
 
 func (s *AuthServiceSuite) TestLogin() {
@@ -106,11 +77,11 @@ func (s *AuthServiceSuite) TestValidateToken() {
 	token, err := s.auth.generateToken(user)
 	s.Require().NoError(err)
 
-	claims, err := s.auth.ValidateToken(token)
+	claims, err := s.auth.ValidateToken(s.T().Context(), token)
 	s.Require().NoError(err)
 	s.Equal(user.Username, claims["username"])
 
-	_, err = s.auth.ValidateToken("invalid.token.here")
+	_, err = s.auth.ValidateToken(s.T().Context(), "invalid.token.here")
 	s.Error(err)
 }
 
