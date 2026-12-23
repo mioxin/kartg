@@ -14,6 +14,7 @@ import (
 
 	"github.com/mioxin/kartg/api/proto"
 	"github.com/mioxin/kartg/internal/models"
+	repository "github.com/mioxin/kartg/internal/repository/gorm"
 	"golang.org/x/crypto/bcrypt"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -53,7 +54,7 @@ func TestLoginAttemptKey(t *testing.T) {
 
 func TestAuthSecurityPolicy(t *testing.T) {
 	testDB := setupTestDB(t)
-	authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
+	authSvc := NewAuthServiceServer(AuthConfig{Users: repository.New(testDB), JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
 
 	t.Run("weak passwords are rejected", func(t *testing.T) {
 		require.Error(t, validatePassword("short"))
@@ -89,7 +90,7 @@ func TestAuthSecurityPolicy(t *testing.T) {
 func TestLoginRateLimitForwardedIPs(t *testing.T) {
 	t.Run("trusted ingress IP is rate limited", func(t *testing.T) {
 		testDB := setupTestDB(t)
-		authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
+		authSvc := NewAuthServiceServer(AuthConfig{Users: repository.New(testDB), JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
 		ctxForAttempt := func() context.Context {
 			return metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-forwarded-for", "203.0.113.10", "x-trusted-ingress", "true"))
 		}
@@ -104,7 +105,7 @@ func TestLoginRateLimitForwardedIPs(t *testing.T) {
 
 	t.Run("spoofed forwarded IP is ignored", func(t *testing.T) {
 		testDB := setupTestDB(t)
-		authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
+		authSvc := NewAuthServiceServer(AuthConfig{Users: repository.New(testDB), JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
 
 		for i := 1; i <= 5; i++ {
 			ip := "198.51.100." + string(rune('0'+i))
@@ -122,7 +123,7 @@ func TestAuthService_Login(t *testing.T) {
 	testDB := setupTestDB(t)
 
 	authSvc := NewAuthServiceServer(AuthConfig{
-		DB:         testDB,
+		Users:      repository.New(testDB),
 		JWTSecret:  "test-secret-key",
 		TokenHours: 24,
 	})
@@ -207,7 +208,7 @@ func TestAuthService_RegisterUser(t *testing.T) {
 	testDB := setupTestDB(t)
 
 	authSvc := NewAuthServiceServer(AuthConfig{
-		DB:         testDB,
+		Users:      repository.New(testDB),
 		JWTSecret:  "test-secret-key",
 		TokenHours: 24,
 	})
@@ -288,7 +289,7 @@ func TestAuthService_ValidateToken(t *testing.T) {
 	testDB := setupTestDB(t)
 
 	authSvc := NewAuthServiceServer(AuthConfig{
-		DB:         testDB,
+		Users:      repository.New(testDB),
 		JWTSecret:  "test-secret-key",
 		TokenHours: 24,
 	})
@@ -320,7 +321,7 @@ func TestAuthService_ValidateToken(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			claims, err := authSvc.ValidateToken(tt.token)
+			claims, err := authSvc.ValidateToken(t.Context(), tt.token)
 
 			if tt.wantErr {
 				if err == nil {
@@ -348,13 +349,13 @@ func TestAuthService_ValidateToken(t *testing.T) {
 
 func TestAuthTokenRevocationAndAlgorithm(t *testing.T) {
 	testDB := setupTestDB(t)
-	authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
+	authSvc := NewAuthServiceServer(AuthConfig{Users: repository.New(testDB), JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
 	user := models.User{Username: "revoked-user", Password: "hashed", Role: "user", PasswordVersion: 0}
 	require.NoError(t, testDB.Create(&user).Error)
 
 	token, err := authSvc.generateToken(user)
 	require.NoError(t, err)
-	_, err = authSvc.ValidateToken(token)
+	_, err = authSvc.ValidateToken(t.Context(), token)
 	require.NoError(t, err)
 
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte("NewStrongPassword-123"), bcrypt.DefaultCost)
@@ -364,20 +365,20 @@ func TestAuthTokenRevocationAndAlgorithm(t *testing.T) {
 		"password_version": 1,
 	}).Error)
 
-	_, err = authSvc.ValidateToken(token)
+	_, err = authSvc.ValidateToken(t.Context(), token)
 	require.Error(t, err)
 
 	hs512Token := jwt.NewWithClaims(jwt.SigningMethodHS512, jwt.MapClaims{"user_id": float64(user.ID), "password_version": float64(1), "exp": 4102444800})
 	hs512TokenString, err := hs512Token.SignedString([]byte("test-secret-key-longer-than-32-characters"))
 	require.NoError(t, err)
-	_, err = validateToken(hs512TokenString, []byte("test-secret-key-longer-than-32-characters"), testDB)
+	_, _, err = validateToken(t.Context(), hs512TokenString, []byte("test-secret-key-longer-than-32-characters"), repository.New(testDB))
 	require.Error(t, err)
 
 	t.Run("malformed user_id is rejected", func(t *testing.T) {
 		token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"user_id": 1.5, "password_version": float64(1), "exp": 4102444800})
 		tokenString, err := token.SignedString([]byte("test-secret-key-longer-than-32-characters"))
 		require.NoError(t, err)
-		_, err = validateToken(tokenString, []byte("test-secret-key-longer-than-32-characters"), testDB)
+		_, _, err = validateToken(t.Context(), tokenString, []byte("test-secret-key-longer-than-32-characters"), repository.New(testDB))
 		require.Error(t, err)
 	})
 }
@@ -385,7 +386,7 @@ func TestAuthTokenRevocationAndAlgorithm(t *testing.T) {
 func TestLogoutRevokesCurrentTokenAndDirectPasswordVersionChanges(t *testing.T) {
 	testDB := setupTestDB(t)
 	secret := []byte("test-secret-key-longer-than-32-characters")
-	authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: string(secret), TokenHours: 24})
+	authSvc := NewAuthServiceServer(AuthConfig{Users: repository.New(testDB), JWTSecret: string(secret), TokenHours: 24})
 	user := models.User{Username: "logout-user", Password: "hashed", Role: "user", PasswordVersion: 0}
 	require.NoError(t, testDB.Create(&user).Error)
 
@@ -395,11 +396,11 @@ func TestLogoutRevokesCurrentTokenAndDirectPasswordVersionChanges(t *testing.T) 
 
 	_, err = authSvc.Logout(ctx, &emptypb.Empty{})
 	require.NoError(t, err)
-	_, err = authSvc.ValidateToken(token)
+	_, err = authSvc.ValidateToken(t.Context(), token)
 	require.Error(t, err)
 
 	interceptorCtx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+token))
-	_, err = AuthInterceptor(secret, testDB)(interceptorCtx, nil, &grpc.UnaryServerInfo{FullMethod: "/kartg.api.AuthService/GetCurrentUser"}, func(context.Context, any) (any, error) {
+	_, err = AuthInterceptor(secret, repository.New(testDB))(interceptorCtx, nil, &grpc.UnaryServerInfo{FullMethod: "/kartg.api.AuthService/GetCurrentUser"}, func(context.Context, any) (any, error) {
 		return "ok", nil
 	})
 	require.Equal(t, codes.Unauthenticated, status.Code(err))
@@ -409,11 +410,11 @@ func TestLogoutRevokesCurrentTokenAndDirectPasswordVersionChanges(t *testing.T) 
 	directToken, err := authSvc.generateToken(updated)
 	require.NoError(t, err)
 	require.NoError(t, testDB.Model(&updated).UpdateColumn("password_version", updated.PasswordVersion+1).Error)
-	_, err = authSvc.ValidateToken(directToken)
+	_, err = authSvc.ValidateToken(t.Context(), directToken)
 	require.Error(t, err)
 
 	directInterceptorCtx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+directToken))
-	_, err = AuthInterceptor(secret, testDB)(directInterceptorCtx, nil, &grpc.UnaryServerInfo{FullMethod: "/kartg.api.AuthService/GetCurrentUser"}, func(context.Context, any) (any, error) {
+	_, err = AuthInterceptor(secret, repository.New(testDB))(directInterceptorCtx, nil, &grpc.UnaryServerInfo{FullMethod: "/kartg.api.AuthService/GetCurrentUser"}, func(context.Context, any) (any, error) {
 		return "ok", nil
 	})
 	require.Equal(t, codes.Unauthenticated, status.Code(err))
@@ -421,7 +422,7 @@ func TestLogoutRevokesCurrentTokenAndDirectPasswordVersionChanges(t *testing.T) 
 
 func TestChangePasswordRevokesTokensAndRoleClaimMatchesDB(t *testing.T) {
 	testDB := setupTestDB(t)
-	authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
+	authSvc := NewAuthServiceServer(AuthConfig{Users: repository.New(testDB), JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
 	hashedOld, err := bcrypt.GenerateFromPassword([]byte("OldStrongPassword-123"), bcrypt.DefaultCost)
 	require.NoError(t, err)
 	user := models.User{Username: "password-change-user", Password: string(hashedOld), Role: "user", PasswordVersion: 0}
@@ -437,7 +438,7 @@ func TestChangePasswordRevokesTokensAndRoleClaimMatchesDB(t *testing.T) {
 	var updated models.User
 	require.NoError(t, testDB.First(&updated, user.ID).Error)
 	require.Equal(t, 1, updated.PasswordVersion)
-	_, err = authSvc.ValidateToken(token)
+	_, err = authSvc.ValidateToken(t.Context(), token)
 	require.Error(t, err)
 
 	t.Run("database role mismatch is rejected", func(t *testing.T) {
@@ -445,7 +446,7 @@ func TestChangePasswordRevokesTokensAndRoleClaimMatchesDB(t *testing.T) {
 		require.NoError(t, testDB.Save(&updated).Error)
 		tokenWithOldRole, err := authSvc.generateToken(updated)
 		require.NoError(t, err)
-		claims, err := authSvc.ValidateToken(tokenWithOldRole)
+		claims, err := authSvc.ValidateToken(t.Context(), tokenWithOldRole)
 		require.NoError(t, err)
 		_ = claims
 
@@ -454,7 +455,7 @@ func TestChangePasswordRevokesTokensAndRoleClaimMatchesDB(t *testing.T) {
 		})
 		tokenString, err := tokenWithUserRole.SignedString([]byte("test-secret-key-longer-than-32-characters"))
 		require.NoError(t, err)
-		_, err = authSvc.ValidateToken(tokenString)
+		_, err = authSvc.ValidateToken(t.Context(), tokenString)
 		require.Error(t, err)
 	})
 }
@@ -468,8 +469,8 @@ func TestAuthInterceptorRoleProtection(t *testing.T) {
 	require.NoError(t, testDB.Create(&admin).Error)
 	require.NoError(t, testDB.Create(&regular).Error)
 	require.NoError(t, testDB.Create(&analyst).Error)
-	authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: string(secret), TokenHours: 24})
-	interceptor := AuthInterceptor(secret, testDB)
+	authSvc := NewAuthServiceServer(AuthConfig{Users: repository.New(testDB), JWTSecret: string(secret), TokenHours: 24})
+	interceptor := AuthInterceptor(secret, repository.New(testDB))
 
 	handler := func(ctx context.Context, req any) (any, error) { return "ok", nil }
 	info := &grpc.UnaryServerInfo{FullMethod: "/kartg.api.AuthService/RegisterUser"}
@@ -574,7 +575,7 @@ func TestAuthServiceServer_CreateManagedUserRole(t *testing.T) {
 	testDB := setupTestDB(t)
 	admin := models.User{Username: "managed-user-admin", Password: "hashed", Role: models.RoleAdmin}
 	require.NoError(t, testDB.Create(&admin).Error)
-	authSvc := NewAuthServiceServer(AuthConfig{DB: testDB, JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
+	authSvc := NewAuthServiceServer(AuthConfig{Users: repository.New(testDB), JWTSecret: "test-secret-key-longer-than-32-characters", TokenHours: 24})
 	ctx := context.WithValue(context.Background(), userKey, admin.ID)
 
 	tests := []struct {
@@ -617,7 +618,7 @@ func TestAuthService_GetCurrentUser(t *testing.T) {
 	testDB := setupTestDB(t)
 
 	authSvc := NewAuthServiceServer(AuthConfig{
-		DB:         testDB,
+		Users:      repository.New(testDB),
 		JWTSecret:  "test-secret-key",
 		TokenHours: 24,
 	})

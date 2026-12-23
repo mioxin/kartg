@@ -10,6 +10,7 @@ import (
 	"github.com/mioxin/kartg/api/proto"
 	"github.com/mioxin/kartg/internal/database"
 	"github.com/mioxin/kartg/internal/models"
+	repository "github.com/mioxin/kartg/internal/repository/gorm"
 	"github.com/mioxin/kartg/internal/service"
 )
 
@@ -22,7 +23,7 @@ var (
 // Сценарий: Регистрация -> 5 циклов заправки -> Утилизация -> Проверка отчета
 func TestE2E_FullCartridgeLifecycle(t *testing.T) {
 	// Создаем тестовую БД
-	db, err := database.New(database.Config{
+	db, err := database.Open(database.Config{
 		DBPath:   ":memory:",
 		LogLevel: "error",
 	})
@@ -40,15 +41,15 @@ func TestE2E_FullCartridgeLifecycle(t *testing.T) {
 	})
 
 	// Миграция
-	if err := db.AutoMigrate(&models.Cartridge{}, &models.Transaction{}, &models.CartridgeModel{}); err != nil {
+	if err := database.Migrate(t.Context(), db); err != nil {
 		t.Fatalf("Ошибка миграции: %v", err)
 	}
 
 	ctx := context.Background()
-	cartridgeRepo := service.NewGORMRepository(db)
+	cartridgeRepo := repository.New(db)
 	cartridgeSvc := service.NewCartridgeServiceServer(cartridgeRepo, nil)
-	operationSvc := service.NewOperationServiceServer(db, testCustomer, testSupplier, nil)
-	analyticsSvc := service.NewAnalyticsServiceServer(db, nil)
+	operationSvc := service.NewOperationServiceServer(repository.New(db), testCustomer, testSupplier, nil)
+	analyticsSvc := service.NewAnalyticsServiceServer(repository.New(db), nil)
 
 	cartridgeID := "E2E-TEST-001"
 	cartridgeModel := "HP 12A"
@@ -182,7 +183,7 @@ func TestE2E_FullCartridgeLifecycle(t *testing.T) {
 // TestE2E_ConcurrentOperations тестирует конкурентные операции.
 func TestE2E_ConcurrentOperations(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "concurrent.db")
-	db, err := database.New(database.Config{DBPath: dbPath, LogLevel: "error"})
+	db, err := database.Open(database.Config{DBPath: dbPath, LogLevel: "error"})
 	if err != nil {
 		t.Fatalf("Не удалось создать тестовую БД: %v", err)
 	}
@@ -196,17 +197,13 @@ func TestE2E_ConcurrentOperations(t *testing.T) {
 		}
 	})
 
-	if err := db.AutoMigrate(
-		&models.Cartridge{},
-		&models.Transaction{},
-		&models.CartridgeModel{},
-	); err != nil {
+	if err := database.Migrate(t.Context(), db); err != nil {
 		t.Fatalf("Ошибка миграции: %v", err)
 	}
 
 	ctx := context.Background()
-	operationSvc := service.NewOperationServiceServer(db, testCustomer, testSupplier, nil)
-	cartridgeSvc := service.NewCartridgeServiceServer(service.NewGORMRepository(db), nil)
+	operationSvc := service.NewOperationServiceServer(repository.New(db), testCustomer, testSupplier, nil)
+	cartridgeSvc := service.NewCartridgeServiceServer(repository.New(db), nil)
 
 	const cartridgeID = "CONCURRENT-001"
 	if _, err := cartridgeSvc.RegisterCartridge(ctx, &proto.RegisterCartridgeRequest{
@@ -248,7 +245,7 @@ func TestE2E_ConcurrentOperations(t *testing.T) {
 
 // TestE2E_DatabaseIntegrity тестирует целостность данных при обрыве
 func TestE2E_DatabaseIntegrity(t *testing.T) {
-	db, err := database.New(database.Config{
+	db, err := database.Open(database.Config{
 		DBPath:   ":memory:",
 		LogLevel: "error",
 	})
@@ -265,14 +262,14 @@ func TestE2E_DatabaseIntegrity(t *testing.T) {
 		}
 	})
 
-	if err := db.AutoMigrate(&models.Cartridge{}, &models.Transaction{}, &models.CartridgeModel{}); err != nil {
+	if err := database.Migrate(t.Context(), db); err != nil {
 		t.Fatalf("Ошибка миграции: %v", err)
 	}
 
 	ctx := context.Background()
-	cartridgeRepo := service.NewGORMRepository(db)
+	cartridgeRepo := repository.New(db)
 	cartridgeSvc := service.NewCartridgeServiceServer(cartridgeRepo, nil)
-	operationSvc := service.NewOperationServiceServer(db, testCustomer, testSupplier, nil)
+	operationSvc := service.NewOperationServiceServer(repository.New(db), testCustomer, testSupplier, nil)
 
 	// Создаем картридж
 	_, err = cartridgeSvc.RegisterCartridge(ctx, &proto.RegisterCartridgeRequest{

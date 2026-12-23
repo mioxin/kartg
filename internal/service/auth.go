@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"log/slog"
-	"math"
 	"net"
 	"os"
 	"strings"
@@ -23,7 +22,6 @@ import (
 
 	"github.com/mioxin/kartg/api/proto"
 	"github.com/mioxin/kartg/internal/models"
-	"gorm.io/gorm"
 )
 
 // userContextKey типизированный ключ для context
@@ -34,10 +32,28 @@ const (
 	roleKey userContextKey = "role"
 )
 
+// UserStateReader предоставляет состояние учётной записи для проверки JWT.
+type UserStateReader interface {
+	UserState(ctx context.Context, id uint) (models.User, error)
+}
+
+// UserRepository хранит учётные записи и версии сессий.
+type UserRepository interface {
+	UserStateReader
+	UserByID(ctx context.Context, id uint) (models.User, error)
+	UserByName(ctx context.Context, name string) (models.User, error)
+	CreateUser(ctx context.Context, user *models.User) error
+	ListUsers(ctx context.Context) ([]models.User, error)
+	RevokeSessions(ctx context.Context, id uint) error
+	ChangePassword(ctx context.Context, user models.User, hash string) error
+	SetUserDisabled(ctx context.Context, user models.User, disabled bool) error
+	DeleteUser(ctx context.Context, user models.User) error
+}
+
 // AuthServiceServer реализует сервис авторизации
 type AuthServiceServer struct {
 	proto.UnimplementedAuthServiceServer
-	db            *gorm.DB
+	users         UserRepository
 	jwtSecret     []byte
 	tokenHours    int
 	loginMu       sync.Mutex
@@ -46,7 +62,7 @@ type AuthServiceServer struct {
 
 // AuthConfig содержит конфигурацию для авторизации
 type AuthConfig struct {
-	DB         *gorm.DB
+	Users      UserRepository
 	JWTSecret  string
 	TokenHours int
 }
@@ -65,7 +81,7 @@ func NewAuthServiceServer(cfg AuthConfig) *AuthServiceServer {
 	}
 
 	return &AuthServiceServer{
-		db:            cfg.DB,
+		users:         cfg.Users,
 		jwtSecret:     jwtSecret,
 		tokenHours:    tokenHours,
 		loginAttempts: make(map[string]loginAttemptState),
@@ -214,16 +230,14 @@ func (s *AuthServiceServer) Login(ctx context.Context, req *proto.LoginRequest) 
 	s.loginMu.Unlock()
 
 	// Ищем пользователя
-	var user models.User
-	result := s.db.Where("username = ?", req.Username).First(&user)
-
-	if result.Error != nil {
-		if result.Error == gorm.ErrRecordNotFound {
+	user, err := s.users.UserByName(ctx, req.Username)
+	if err != nil {
+		if errors.Is(err, models.ErrNotFound) {
 			slog.Warn("Пользователь не найден", "username", req.Username)
 			s.recordLoginFailure(loginAttemptKey(ctx, req.Username))
 			return nil, status.Errorf(codes.Unauthenticated, "auth.login.error")
 		}
-		slog.Error("Ошибка при поиске пользователя", "error", result.Error)
+		slog.Error("Ошибка при поиске пользователя", "error", err)
 		return nil, status.Errorf(codes.Internal, "error_internal")
 	}
 
@@ -240,11 +254,11 @@ func (s *AuthServiceServer) Login(ctx context.Context, req *proto.LoginRequest) 
 	s.resetLoginAttempts(loginAttemptKey(ctx, req.Username))
 
 	// Генерируем JWT токен
-		token, err := s.generateToken(user)
-		if err != nil {
-			slog.Error("Ошибка при генерации токена", "error", err)
-			return nil, status.Errorf(codes.Internal, "error_internal")
-		}
+	token, err := s.generateToken(user)
+	if err != nil {
+		slog.Error("Ошибка при генерации токена", "error", err)
+		return nil, status.Errorf(codes.Internal, "error_internal")
+	}
 
 	slog.Info("Успешный вход", "username", req.Username, "user_id", user.ID)
 
@@ -287,82 +301,34 @@ func (s *AuthServiceServer) Logout(ctx context.Context, _ *emptypb.Empty) (*empt
 		return nil, status.Error(codes.Unauthenticated, "auth.unauthorized")
 	}
 
-	result := s.db.WithContext(ctx).Model(&models.User{}).
-		Where("id = ?", userID).
-		UpdateColumn("password_version", gorm.Expr("password_version + ?", 1))
-	if result.Error != nil {
-		slog.ErrorContext(ctx, "Ошибка при отзыве сессии", "error", result.Error, "user_id", userID)
+	if err := s.users.RevokeSessions(ctx, userID); err != nil {
+		if errors.Is(err, models.ErrNotFound) {
+			return nil, status.Error(codes.Unauthenticated, "auth.unauthorized")
+		}
+		slog.ErrorContext(ctx, "Ошибка при отзыве сессии", "error", err, "user_id", userID)
 		return nil, status.Error(codes.Internal, "error_internal")
 	}
-	if result.RowsAffected == 0 {
-		return nil, status.Error(codes.Unauthenticated, "auth.unauthorized")
-	}
-
 	return &emptypb.Empty{}, nil
 }
 
 // ValidateToken проверяет JWT токен и возвращает claims
-func (s *AuthServiceServer) ValidateToken(tokenString string) (jwt.MapClaims, error) {
-	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
-		if token.Method != jwt.SigningMethodHS256 {
-			return nil, errors.New("auth.invalid_token")
-		}
-		return s.jwtSecret, nil
-	})
-
-	if err != nil {
-		return nil, err
-	}
-
-	if claims, ok := token.Claims.(jwt.MapClaims); ok && token.Valid {
-		userID, ok := claims["user_id"].(float64)
-		if !ok || math.Trunc(userID) != userID || userID < 1 {
-			return nil, errors.New("auth.invalid_claims")
-		}
-		var user models.User
-		if err := s.db.WithContext(context.Background()).First(&user, uint(userID)).Error; err != nil {
-			return nil, errors.New("auth.user_not_found")
-		}
-		tokenVersion, ok := claims["password_version"].(float64)
-		if !ok || tokenVersion != float64(user.PasswordVersion) {
-			return nil, errors.New("auth.token_revoked")
-		}
-		tokenRole, ok := claims["role"].(string)
-		if !ok || tokenRole != user.Role {
-			return nil, errors.New("auth.role_changed")
-		}
-		return claims, nil
-	}
-
-	return nil, errors.New("auth.invalid_token")
+func (s *AuthServiceServer) ValidateToken(ctx context.Context, tokenString string) (jwt.MapClaims, error) {
+	claims, _, err := validateToken(ctx, tokenString, s.jwtSecret, s.users)
+	return claims, err
 }
 
 // RegisterUser регистрирует нового пользователя (только для администраторов)
 func (s *AuthServiceServer) RegisterUser(ctx context.Context, req *proto.RegisterUserRequest) (*proto.UserInfo, error) {
-	userID, ok := ctx.Value(userKey).(uint)
-	if !ok {
-		return nil, status.Error(codes.Unauthenticated, "auth.unauthorized")
+	if _, err := s.adminActor(ctx); err != nil {
+		return nil, err
 	}
-
-	var actor models.User
-	if err := s.db.WithContext(ctx).First(&actor, userID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, status.Error(codes.Unauthenticated, "auth.unauthorized")
-		}
-		slog.ErrorContext(ctx, "Ошибка при поиске администратора", "error", err)
-		return nil, status.Error(codes.Internal, "error_internal")
-	}
-	if actor.Role != "admin" {
-		return nil, status.Error(codes.PermissionDenied, "auth.permission_denied_admin")
-	}
-
 	slog.Info("Регистрация пользователя", "username", req.Username)
 
 	// Проверяем, существует ли пользователь
-	var existingUser models.User
-	result := s.db.Where("username = ?", req.Username).First(&existingUser)
-	if result.Error == nil {
-		return nil, status.Errorf(codes.AlreadyExists, "error.already_exists")
+	if _, err := s.users.UserByName(ctx, req.Username); err == nil {
+		return nil, status.Error(codes.AlreadyExists, "error.already_exists")
+	} else if !errors.Is(err, models.ErrNotFound) {
+		return nil, status.Error(codes.Internal, "error_internal")
 	}
 
 	if err := validatePassword(req.Password); err != nil {
@@ -385,7 +351,7 @@ func (s *AuthServiceServer) RegisterUser(ctx context.Context, req *proto.Registe
 		PasswordChangeRequired: true,
 	}
 
-	if err := s.db.Create(&user).Error; err != nil {
+	if err := s.users.CreateUser(ctx, &user); err != nil {
 		slog.Error("Ошибка при создании пользователя", "error", err)
 		return nil, status.Error(codes.Internal, "error.registration_failed")
 	}
@@ -410,10 +376,9 @@ func (s *AuthServiceServer) GetCurrentUser(ctx context.Context, req *proto.GetCu
 		return nil, status.Errorf(codes.Unauthenticated, "auth.unauthorized")
 	}
 
-	var user models.User
-	result := s.db.First(&user, userID)
-	if result.Error != nil {
-		if result.Error == gorm.ErrRecordNotFound {
+	user, err := s.users.UserByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, models.ErrNotFound) {
 			return nil, status.Errorf(codes.NotFound, "auth.user_not_found")
 		}
 		return nil, status.Errorf(codes.Internal, "error_internal")
@@ -439,10 +404,9 @@ func (s *AuthServiceServer) ChangePassword(ctx context.Context, req *proto.Chang
 
 	slog.Info("Смена пароля", "user_id", userID)
 
-	var user models.User
-	result := s.db.First(&user, userID)
-	if result.Error != nil {
-		if result.Error == gorm.ErrRecordNotFound {
+	user, err := s.users.UserByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, models.ErrNotFound) {
 			return nil, status.Errorf(codes.NotFound, "auth.user_not_found")
 		}
 		return nil, status.Errorf(codes.Internal, "error_internal")
@@ -473,19 +437,8 @@ func (s *AuthServiceServer) ChangePassword(ctx context.Context, req *proto.Chang
 		return nil, status.Errorf(codes.Internal, "error_internal")
 	}
 
-	result = s.db.WithContext(ctx).Model(&models.User{}).
-		Where("id = ? AND password = ? AND password_version = ? AND disabled = ?", user.ID, user.Password, user.PasswordVersion, false).
-		Updates(map[string]interface{}{
-			"password":                 string(hashedPassword),
-			"password_change_required": false,
-			"password_version":         gorm.Expr("password_version + 1"),
-		})
-	if result.Error != nil {
-		slog.Error("Ошибка при обновлении пароля", "error", result.Error)
-		return nil, status.Errorf(codes.Internal, "error_internal")
-	}
-	if result.RowsAffected != 1 {
-		return nil, status.Error(codes.Aborted, "auth.account_changed")
+	if err := s.users.ChangePassword(ctx, user, string(hashedPassword)); err != nil {
+		return nil, accountWriteError(err)
 	}
 	user.Password = string(hashedPassword)
 	user.PasswordChangeRequired = false
@@ -511,9 +464,9 @@ func (s *AuthServiceServer) adminActor(ctx context.Context) (models.User, error)
 	if !ok {
 		return models.User{}, status.Error(codes.Unauthenticated, "auth.unauthorized")
 	}
-	var actor models.User
-	if err := s.db.WithContext(ctx).First(&actor, userID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	actor, err := s.users.UserByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, models.ErrNotFound) {
 			return models.User{}, status.Error(codes.Unauthenticated, "auth.unauthorized")
 		}
 		return models.User{}, status.Error(codes.Internal, "error_internal")
@@ -540,8 +493,8 @@ func (s *AuthServiceServer) ListUsers(ctx context.Context, _ *proto.ListUsersReq
 	if _, err := s.adminActor(ctx); err != nil {
 		return nil, err
 	}
-	var users []models.User
-	if err := s.db.WithContext(ctx).Order("id ASC").Find(&users).Error; err != nil {
+	users, err := s.users.ListUsers(ctx)
+	if err != nil {
 		return nil, status.Error(codes.Internal, "error_internal")
 	}
 	response := &proto.ListUsersResponse{Users: make([]*proto.UserInfo, 0, len(users))}
@@ -576,10 +529,9 @@ func (s *AuthServiceServer) CreateManagedUser(ctx context.Context, req *proto.Cr
 		}
 	}
 
-	var existing models.User
-	if err := s.db.WithContext(ctx).Where("username = ?", username).First(&existing).Error; err == nil {
+	if _, err := s.users.UserByName(ctx, username); err == nil {
 		return nil, status.Error(codes.AlreadyExists, "error.already_exists")
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+	} else if !errors.Is(err, models.ErrNotFound) {
 		return nil, status.Error(codes.Internal, "error_internal")
 	}
 
@@ -599,8 +551,8 @@ func (s *AuthServiceServer) CreateManagedUser(ctx context.Context, req *proto.Cr
 		Password:               string(hashedPassword),
 		PasswordChangeRequired: true,
 	}
-	if err := s.db.WithContext(ctx).Create(&user).Error; err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+	if err := s.users.CreateUser(ctx, &user); err != nil {
+		if errors.Is(err, models.ErrDuplicate) {
 			return nil, status.Error(codes.AlreadyExists, "error.already_exists")
 		}
 		return nil, status.Error(codes.Internal, "error_internal")
@@ -617,9 +569,9 @@ func (s *AuthServiceServer) SetUserDisabled(ctx context.Context, req *proto.SetU
 	if req.Id <= 0 || uint(req.Id) == actor.ID {
 		return nil, status.Error(codes.InvalidArgument, "auth.cannot_disable_self")
 	}
-	var user models.User
-	if err := s.db.WithContext(ctx).First(&user, req.Id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	user, err := s.users.UserByID(ctx, uint(req.Id))
+	if err != nil {
+		if errors.Is(err, models.ErrNotFound) {
 			return nil, status.Error(codes.NotFound, "auth.user_not_found")
 		}
 		return nil, status.Error(codes.Internal, "error_internal")
@@ -630,14 +582,8 @@ func (s *AuthServiceServer) SetUserDisabled(ctx context.Context, req *proto.SetU
 	if user.Disabled == req.Disabled {
 		return userInfo(user), nil
 	}
-	result := s.db.WithContext(ctx).Model(&models.User{}).
-		Where("id = ? AND role <> ? AND disabled = ? AND password_version = ?", user.ID, "admin", user.Disabled, user.PasswordVersion).
-		Updates(map[string]any{"disabled": req.Disabled, "password_version": gorm.Expr("password_version + 1")})
-	if result.Error != nil {
-		return nil, status.Error(codes.Internal, "error_internal")
-	}
-	if result.RowsAffected != 1 {
-		return nil, status.Error(codes.Aborted, "auth.account_changed")
+	if err := s.users.SetUserDisabled(ctx, user, req.Disabled); err != nil {
+		return nil, accountWriteError(err)
 	}
 	user.Disabled = req.Disabled
 	user.PasswordVersion++
@@ -652,9 +598,9 @@ func (s *AuthServiceServer) DeleteManagedUser(ctx context.Context, req *proto.De
 	if req.Id <= 0 || uint(req.Id) == actor.ID {
 		return nil, status.Error(codes.InvalidArgument, "auth.cannot_delete_self")
 	}
-	var user models.User
-	if err := s.db.WithContext(ctx).First(&user, req.Id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	user, err := s.users.UserByID(ctx, uint(req.Id))
+	if err != nil {
+		if errors.Is(err, models.ErrNotFound) {
 			return nil, status.Error(codes.NotFound, "auth.user_not_found")
 		}
 		return nil, status.Error(codes.Internal, "error_internal")
@@ -662,8 +608,15 @@ func (s *AuthServiceServer) DeleteManagedUser(ctx context.Context, req *proto.De
 	if user.Role == "admin" {
 		return nil, status.Error(codes.FailedPrecondition, "auth.cannot_delete_admin")
 	}
-	if err := s.db.WithContext(ctx).Delete(&user).Error; err != nil {
-		return nil, status.Error(codes.Internal, "error_internal")
+	if err := s.users.DeleteUser(ctx, user); err != nil {
+		return nil, accountWriteError(err)
 	}
 	return &proto.DeleteManagedUserResponse{Success: true}, nil
+}
+
+func accountWriteError(err error) error {
+	if errors.Is(err, models.ErrConflict) {
+		return status.Error(codes.Aborted, "auth.account_changed")
+	}
+	return status.Error(codes.Internal, "error_internal")
 }

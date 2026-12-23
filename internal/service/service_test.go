@@ -10,6 +10,7 @@ import (
 	"github.com/mioxin/kartg/internal/database"
 	"github.com/mioxin/kartg/internal/i18n"
 	"github.com/mioxin/kartg/internal/models"
+	repository "github.com/mioxin/kartg/internal/repository/gorm"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"gorm.io/gorm"
@@ -28,7 +29,7 @@ func setupTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("Не удалось инициализировать локализатор: %v", err)
 	}
 
-	db, err := database.New(database.Config{
+	db, err := database.Open(database.Config{
 		DBPath:   ":memory:",
 		LogLevel: "error",
 	})
@@ -36,12 +37,7 @@ func setupTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("Не удалось создать тестовую БД: %v", err)
 	}
 
-	if err := db.AutoMigrate(
-		&models.Cartridge{},
-		&models.Transaction{},
-		&models.CartridgeModel{},
-		&models.User{},
-	); err != nil {
+	if err := database.Migrate(t.Context(), db); err != nil {
 		t.Fatalf("Ошибка миграции: %v", err)
 	}
 
@@ -62,7 +58,7 @@ func setupTestDB(t *testing.T) *gorm.DB {
 func TestCartridgeService_RegisterCartridge(t *testing.T) {
 	testDB := setupTestDB(t)
 
-	repo := NewGORMRepository(testDB)
+	repo := repository.New(testDB)
 	svc := NewCartridgeServiceServer(repo, nil)
 	ctx := context.Background()
 
@@ -124,9 +120,9 @@ func TestCartridgeService_RegisterCartridge(t *testing.T) {
 func TestOperationService_SendToRefill(t *testing.T) {
 	testDB := setupTestDB(t)
 
-	cartridgeRepo := NewGORMRepository(testDB)
+	cartridgeRepo := repository.New(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo, nil)
-	operationSvc := NewOperationServiceServer(testDB, testCustomer, testSupplier, nil)
+	operationSvc := NewOperationServiceServer(repository.New(testDB), testCustomer, testSupplier, nil)
 	ctx := context.Background()
 
 	// Создаем тестовый картридж
@@ -202,9 +198,9 @@ func TestOperationService_SendToRefill(t *testing.T) {
 func TestOperationService_ReceiveFromRefill(t *testing.T) {
 	testDB := setupTestDB(t)
 
-	cartridgeRepo := NewGORMRepository(testDB)
+	cartridgeRepo := repository.New(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo, nil)
-	operationSvc := NewOperationServiceServer(testDB, testCustomer, testSupplier, nil)
+	operationSvc := NewOperationServiceServer(repository.New(testDB), testCustomer, testSupplier, nil)
 	ctx := context.Background()
 
 	// Создаем и отправляем картридж на заправку
@@ -292,9 +288,9 @@ func TestOperationService_ReceiveFromRefill(t *testing.T) {
 func TestOperationService_RetireCartridge(t *testing.T) {
 	testDB := setupTestDB(t)
 
-	cartridgeRepo := NewGORMRepository(testDB)
+	cartridgeRepo := repository.New(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo, nil)
-	operationSvc := NewOperationServiceServer(testDB, testCustomer, testSupplier, nil)
+	operationSvc := NewOperationServiceServer(repository.New(testDB), testCustomer, testSupplier, nil)
 	ctx := context.Background()
 
 	// Создаем тестовый картридж
@@ -369,9 +365,9 @@ func TestOperationService_RetireCartridge(t *testing.T) {
 func TestAnalyticsService_GetGlobalStats(t *testing.T) {
 	testDB := setupTestDB(t)
 
-	cartridgeRepo := NewGORMRepository(testDB)
+	cartridgeRepo := repository.New(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo, nil)
-	analyticsSvc := NewAnalyticsServiceServer(testDB, nil)
+	analyticsSvc := NewAnalyticsServiceServer(repository.New(testDB), nil)
 	ctx := context.Background()
 
 	// Создаем несколько картриджей
@@ -426,10 +422,10 @@ func TestAnalyticsService_GetGlobalStats(t *testing.T) {
 func TestAnalyticsService_GetRefillsStats(t *testing.T) {
 	testDB := setupTestDB(t)
 
-	cartridgeRepo := NewGORMRepository(testDB)
+	cartridgeRepo := repository.New(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo, nil)
-	operationSvc := NewOperationServiceServer(testDB, testCustomer, testSupplier, nil)
-	analyticsSvc := NewAnalyticsServiceServer(testDB, nil)
+	operationSvc := NewOperationServiceServer(repository.New(testDB), testCustomer, testSupplier, nil)
+	analyticsSvc := NewAnalyticsServiceServer(repository.New(testDB), nil)
 	ctx := context.Background()
 
 	// Регистрация и цикл заправки
@@ -468,9 +464,9 @@ func TestAnalyticsService_GetRefillsStats(t *testing.T) {
 func TestOperationService_GenerateAct(t *testing.T) {
 	testDB := setupTestDB(t)
 
-	cartridgeRepo := NewGORMRepository(testDB)
+	cartridgeRepo := repository.New(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo, nil)
-	operationSvc := NewOperationServiceServer(testDB, testCustomer, testSupplier, nil)
+	operationSvc := NewOperationServiceServer(repository.New(testDB), testCustomer, testSupplier, nil)
 	ctx := context.Background()
 
 	ids := []string{"ACT-001", "ACT-002"}
@@ -514,10 +510,10 @@ func TestOperationService_GenerateAct(t *testing.T) {
 func TestAnalyticsService_ExportRefillsStats(t *testing.T) {
 	testDB := setupTestDB(t)
 
-	cartridgeRepo := NewGORMRepository(testDB)
+	cartridgeRepo := repository.New(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo, nil)
-	operationSvc := NewOperationServiceServer(testDB, testCustomer, testSupplier, nil)
-	analyticsSvc := NewAnalyticsServiceServer(testDB, nil)
+	operationSvc := NewOperationServiceServer(repository.New(testDB), testCustomer, testSupplier, nil)
+	analyticsSvc := NewAnalyticsServiceServer(repository.New(testDB), nil)
 	ctx := context.Background()
 
 	_, err := cartridgeSvc.RegisterCartridge(ctx, &proto.RegisterCartridgeRequest{Id: "STAT-001", Model: "HP 12A"})
@@ -556,7 +552,7 @@ func TestAnalyticsService_ExportRefillsStats(t *testing.T) {
 func TestAnalyticsService_ExportRefillsStats_EmptyPeriodShowsNoDataMessage(t *testing.T) {
 	testDB := setupTestDB(t)
 
-	cartridgeRepo := NewGORMRepository(testDB)
+	cartridgeRepo := repository.New(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo, nil)
 	ctx := context.Background()
 
@@ -568,7 +564,7 @@ func TestAnalyticsService_ExportRefillsStats_EmptyPeriodShowsNoDataMessage(t *te
 	start := time.Now().AddDate(1, 0, 0)
 	end := time.Now().AddDate(1, 0, 1)
 
-	resp, err := NewAnalyticsServiceServer(testDB, nil).ExportRefillsStats(ctx, &proto.ExportRefillsStatsRequest{
+	resp, err := NewAnalyticsServiceServer(repository.New(testDB), nil).ExportRefillsStats(ctx, &proto.ExportRefillsStatsRequest{
 		PeriodStart: timestamppb.New(start),
 		PeriodEnd:   timestamppb.New(end),
 		Format:      "csv",
@@ -589,9 +585,9 @@ func TestAnalyticsService_ExportRefillsStats_EmptyPeriodShowsNoDataMessage(t *te
 func TestOperationService_ExportCartridgeHistory(t *testing.T) {
 	testDB := setupTestDB(t)
 
-	cartridgeRepo := NewGORMRepository(testDB)
+	cartridgeRepo := repository.New(testDB)
 	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo, nil)
-	operationSvc := NewOperationServiceServer(testDB, `Филиал АО "Kaspi Bank" в г. Петропавловск`, `ТОО "Петроком Центр"`, nil)
+	operationSvc := NewOperationServiceServer(repository.New(testDB), `Филиал АО "Kaspi Bank" в г. Петропавловск`, `ТОО "Петроком Центр"`, nil)
 	ctx := context.Background()
 
 	_, err := cartridgeSvc.RegisterCartridge(ctx, &proto.RegisterCartridgeRequest{Id: "HIST-001", Model: "HP 12A"})
@@ -624,7 +620,7 @@ func TestOperationService_ExportCartridgeHistory(t *testing.T) {
 func TestModelService_ListModelsAndUpsertModel(t *testing.T) {
 	testDB := setupTestDB(t)
 
-	modelSvc := NewModelServiceServer(testDB)
+	modelSvc := NewModelServiceServer(repository.New(testDB))
 	ctx := context.Background()
 
 	resp, err := modelSvc.UpsertModel(ctx, &proto.UpsertModelRequest{Name: "HP 12A"})

@@ -16,7 +16,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	"gorm.io/gorm"
 )
 
 // publicMethods список методов, не требующих аутентификации
@@ -75,7 +74,7 @@ func LoggingInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo
 }
 
 // AuthInterceptor проверяет JWT токен из metadata
-func AuthInterceptor(jwtSecret []byte, db *gorm.DB) grpc.UnaryServerInterceptor {
+func AuthInterceptor(jwtSecret []byte, users UserStateReader) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		// Проверяем, является ли метод публичным
 		if publicMethods[info.FullMethod] {
@@ -111,18 +110,12 @@ func AuthInterceptor(jwtSecret []byte, db *gorm.DB) grpc.UnaryServerInterceptor 
 		}
 
 		// Валидируем токен
-		claims, err := validateToken(tokenString, jwtSecret, db)
+		_, user, err := validateToken(ctx, tokenString, jwtSecret, users)
 		if err != nil {
 			return nil, status.Error(codes.Unauthenticated, "auth.invalid_token")
 		}
 
-		// Добавляем user_id в контекст
-		userID, ok := claims["user_id"].(float64)
-		if !ok || math.Trunc(userID) != userID || userID < 1 || userID > float64(^uint(0)>>1) {
-			return nil, status.Error(codes.Unauthenticated, "auth.invalid_claims")
-		}
-		var user models.User
-		if err := db.WithContext(ctx).First(&user, uint(userID)).Error; err != nil || user.Disabled {
+		if user.Disabled {
 			return nil, status.Error(codes.Unauthenticated, "auth.account_unavailable")
 		}
 		if user.PasswordChangeRequired && info.FullMethod != "/kartg.api.AuthService/ChangePassword" && info.FullMethod != "/kartg.api.AuthService/Logout" && info.FullMethod != "/kartg.api.AuthService/GetCurrentUser" {
@@ -130,8 +123,8 @@ func AuthInterceptor(jwtSecret []byte, db *gorm.DB) grpc.UnaryServerInterceptor 
 		}
 
 		// Сохраняем авторизационные claims в контексте.
-		ctx = context.WithValue(ctx, userKey, uint(userID))
-		role, _ := claims["role"].(string)
+		ctx = context.WithValue(ctx, userKey, user.ID)
+		role := user.Role
 		ctx = context.WithValue(ctx, roleKey, role)
 
 		if adminMethods[info.FullMethod] && role != "admin" {
@@ -146,39 +139,37 @@ func AuthInterceptor(jwtSecret []byte, db *gorm.DB) grpc.UnaryServerInterceptor 
 }
 
 // validateToken проверяет JWT токен и возвращает claims
-func validateToken(tokenString string, jwtSecret []byte, db *gorm.DB) (jwt.MapClaims, error) {
+func validateToken(ctx context.Context, tokenString string, jwtSecret []byte, users UserStateReader) (jwt.MapClaims, models.User, error) {
 	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
 		if token.Method != jwt.SigningMethodHS256 {
 			return nil, status.Error(codes.Unauthenticated, "auth.invalid_token")
 		}
 		return jwtSecret, nil
 	})
-
 	if err != nil {
-		return nil, err
+		return nil, models.User{}, err
 	}
-
-	if claims, ok := token.Claims.(jwt.MapClaims); ok && token.Valid {
-		userID, ok := claims["user_id"].(float64)
-		if !ok || math.Trunc(userID) != userID || userID < 1 || userID > float64(^uint(0)>>1) {
-			return nil, status.Errorf(codes.Unauthenticated, "auth.invalid_claims")
-		}
-		var user models.User
-		if err := db.WithContext(context.Background()).First(&user, uint(userID)).Error; err != nil {
-			return nil, status.Errorf(codes.Unauthenticated, "auth.account_unavailable")
-		}
-		tokenVersion, ok := claims["password_version"].(float64)
-		if !ok || tokenVersion != float64(user.PasswordVersion) {
-			return nil, status.Errorf(codes.Unauthenticated, "auth.token_revoked")
-		}
-		tokenRole, ok := claims["role"].(string)
-		if !ok || tokenRole != user.Role {
-			return nil, status.Errorf(codes.Unauthenticated, "auth.role_changed")
-		}
-		return claims, nil
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok || !token.Valid {
+		return nil, models.User{}, status.Error(codes.Unauthenticated, "auth.invalid_token")
 	}
-
-	return nil, status.Errorf(codes.Unauthenticated, "auth.invalid_token")
+	userID, ok := claims["user_id"].(float64)
+	if !ok || math.Trunc(userID) != userID || userID < 1 || userID > float64(^uint(0)>>1) {
+		return nil, models.User{}, status.Error(codes.Unauthenticated, "auth.invalid_claims")
+	}
+	user, err := users.UserState(ctx, uint(userID))
+	if err != nil {
+		return nil, models.User{}, status.Error(codes.Unauthenticated, "auth.account_unavailable")
+	}
+	tokenVersion, ok := claims["password_version"].(float64)
+	if !ok || tokenVersion != float64(user.PasswordVersion) {
+		return nil, models.User{}, status.Error(codes.Unauthenticated, "auth.token_revoked")
+	}
+	tokenRole, ok := claims["role"].(string)
+	if !ok || tokenRole != user.Role {
+		return nil, models.User{}, status.Error(codes.Unauthenticated, "auth.role_changed")
+	}
+	return claims, user, nil
 }
 
 // RecoveryInterceptor восстанавливает сервер после panic
