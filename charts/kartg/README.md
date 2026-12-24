@@ -21,6 +21,8 @@ helm upgrade --install kartg ./charts/kartg --namespace <namespace> -f values.ov
 
 CI sets both fields in the published chart from the application build. A release tag such as `v0.2.0` produces chart version `0.2.0` and appVersion `v0.2.0`. Source defaults only apply to manual builds. If both image tag and digest are empty, the image tag defaults to appVersion.
 
+Pushing a `vMAJOR.MINOR.PATCH` tag runs the full CI checks, publishes the versioned image, updates the chart snapshot and immutable image digest on `deploy/kartg` when the tagged commit is the current `main` tip, and creates a GitHub Release with generated notes. The workflow does not attach binary assets or deploy directly to Kubernetes. A tag pointing to an older commit can create an image and GitHub Release without changing the chart snapshot.
+
 For a snapshot such as `v0.2.0-12-gabc1234`, the chart version is `0.2.0-12-gabc1234`. A bare Git hash such as `abc1234` maps to `0.0.0-gabc1234`. Use the generated digest for snapshots and keep Flux on `reconcileStrategy: Revision` because SemVer ranks prereleases below the corresponding release. Run `bash scripts/test-chart-version.sh` at the repository root to check the mapping with Helm.
 
 ## Pull-based releases with Flux
