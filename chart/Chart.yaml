@@ -2,5 +2,5 @@ apiVersion: v2
 name: kartg
 description: Helm chart for the kartg cartridge management application
 type: application
-version: 0.3.0-1-g4a70f0a
-appVersion: "v0.3.0-1-g4a70f0a"
+version: 0.3.0-2-g77b9123
+appVersion: "v0.3.0-2-g77b9123"
