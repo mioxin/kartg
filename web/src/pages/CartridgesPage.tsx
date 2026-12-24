@@ -1,5 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react'
+import { OnChangeFn, SortingState } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
+import { CartridgeSortField } from '../api/api'
 import { useCartridgeStore } from '../store/cartridgeStore'
 import { CartridgeTable } from '../components/CartridgeTable'
 import { Modal } from '../components/Modal'
@@ -10,6 +12,19 @@ import { useAuthStore } from '../store/authStore'
 import { CARTRIDGE_STATUS, CARTRIDGE_STATUS_META } from '../constants/cartridgeStatus'
 import { getCurrentLocale } from '../i18n'
 import { formatNumber } from '../utils/format'
+
+const cartridgeSortFieldForColumn = (columnId: string): CartridgeSortField => {
+  switch (columnId) {
+    case 'id':
+    case 'model':
+    case 'status':
+    case 'totalRefills':
+    case 'createdAt':
+      return columnId
+    default:
+      return 'createdAt'
+  }
+}
 
 export const CartridgesPage: React.FC = () => {
   const { t } = useTranslation()
@@ -29,7 +44,8 @@ export const CartridgesPage: React.FC = () => {
     clearError,
   } = useCartridgeStore()
 
-  const [page, setPage] = useState(1)
+  const [requestedPage, setPage] = useState(1)
+  const [sorting, setSorting] = useState<SortingState>([{ id: 'createdAt', desc: true }])
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [showRegisterModal, setShowRegisterModal] = useState(false)
@@ -41,6 +57,16 @@ export const CartridgesPage: React.FC = () => {
 
   const searchInputRef = useRef<HTMLInputElement>(null)
   const pageSize = 20
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize))
+  const page = Math.min(requestedPage, totalPages)
+  if (requestedPage > page) setPage(page)
+  const activeSort = sorting[0] ?? { id: 'createdAt', desc: true }
+  const sortField = cartridgeSortFieldForColumn(activeSort.id)
+
+  const handleSortingChange: OnChangeFn<SortingState> = updater => {
+    setSorting(updater)
+    setPage(1)
+  }
 
   // Авто-фокус на поле поиска для сканера штрих-кодов
   useEffect(() => {
@@ -48,8 +74,8 @@ export const CartridgesPage: React.FC = () => {
   }, [])
 
   useEffect(() => {
-    fetchCartridges(page, pageSize, search, statusFilter)
-  }, [page, search, statusFilter, fetchCartridges])
+    fetchCartridges(page, pageSize, search, statusFilter, sortField, activeSort.desc)
+  }, [page, search, statusFilter, sortField, activeSort.desc, fetchCartridges])
 
   useEffect(() => {
     if (error) {
@@ -110,8 +136,6 @@ export const CartridgesPage: React.FC = () => {
       console.error('Ошибка при загрузке истории:', err)
     }
   }
-
-  const totalPages = Math.ceil(totalCount / pageSize)
 
   return (
     <div className="px-4 py-6 sm:px-0">
@@ -176,6 +200,8 @@ export const CartridgesPage: React.FC = () => {
         ) : (
           <CartridgeTable
             cartridges={cartridges}
+            sorting={sorting}
+            onSortingChange={handleSortingChange}
             canOperate={canOperate}
             onSendToRefill={handleSendToRefill}
             onReceiveFromRefill={handleReceiveFromRefill}
@@ -193,7 +219,7 @@ export const CartridgesPage: React.FC = () => {
           </p>
           <div className="flex space-x-2">
             <button
-              onClick={() => setPage(p => Math.max(1, p - 1))}
+              onClick={() => setPage(Math.max(1, page - 1))}
               disabled={page === 1}
               className="px-3 py-1 border border-gray-300 rounded-md disabled:opacity-50 hover:bg-gray-50"
             >
@@ -206,7 +232,7 @@ export const CartridgesPage: React.FC = () => {
               })}
             </span>
             <button
-              onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+              onClick={() => setPage(Math.min(totalPages, page + 1))}
               disabled={page >= totalPages}
               className="px-3 py-1 border border-gray-300 rounded-md disabled:opacity-50 hover:bg-gray-50"
             >

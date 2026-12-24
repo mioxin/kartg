@@ -6,6 +6,7 @@ import (
 
 	"github.com/mioxin/kartg/internal/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func (r *Repository) FindByID(ctx context.Context, id string) (*models.Cartridge, error) {
@@ -54,7 +55,14 @@ func (r *Repository) Register(ctx context.Context, id, model string) (*models.Ca
 	return &cartridge, nil
 }
 
-func (r *Repository) List(ctx context.Context, search string, status models.CartridgeStatus, offset, limit int) ([]models.Cartridge, int64, error) {
+func (r *Repository) List(
+	ctx context.Context,
+	search string,
+	status models.CartridgeStatus,
+	offset, limit int,
+	sortField models.CartridgeSortField,
+	sortDesc bool,
+) ([]models.Cartridge, int64, error) {
 	query := r.db.WithContext(ctx).Model(&models.Cartridge{})
 	if search != "" {
 		pattern := "%" + search + "%"
@@ -69,7 +77,28 @@ func (r *Repository) List(ctx context.Context, search string, status models.Cart
 		return nil, 0, translateError(err)
 	}
 	var cartridges []models.Cartridge
-	if err := query.Order("id ASC").Offset(offset).Limit(limit).Find(&cartridges).Error; err != nil {
+	sortColumn := string(models.CartridgeSortFieldCreatedAt)
+	switch sortField {
+	case models.CartridgeSortFieldID:
+		sortColumn = string(models.CartridgeSortFieldID)
+	case models.CartridgeSortFieldModel:
+		sortColumn = string(models.CartridgeSortFieldModel)
+	case models.CartridgeSortFieldStatus:
+		sortColumn = string(models.CartridgeSortFieldStatus)
+	case models.CartridgeSortFieldTotalRefills:
+		sortColumn = string(models.CartridgeSortFieldTotalRefills)
+	case models.CartridgeSortFieldCreatedAt:
+		sortColumn = string(models.CartridgeSortFieldCreatedAt)
+	}
+
+	orderedQuery := query.Order(clause.OrderByColumn{
+		Column: clause.Column{Name: sortColumn},
+		Desc:   sortDesc,
+	})
+	if sortColumn != string(models.CartridgeSortFieldID) {
+		orderedQuery = orderedQuery.Order(clause.OrderByColumn{Column: clause.Column{Name: "id"}})
+	}
+	if err := orderedQuery.Offset(offset).Limit(limit).Find(&cartridges).Error; err != nil {
 		return nil, 0, translateError(err)
 	}
 	return cartridges, total, nil

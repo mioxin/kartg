@@ -1,11 +1,30 @@
 import { create } from 'zustand'
-import { Cartridge, cartridgeApi, operationApi, analyticsApi, getApiErrorMessage } from '../api/api'
+import {
+  Cartridge,
+  CartridgeSortField,
+  cartridgeApi,
+  operationApi,
+  analyticsApi,
+  getApiErrorMessage,
+} from '../api/api'
 import i18n from '../i18n'
+
+let latestCartridgeListRequest = 0
+let cartridgeListRequestController: AbortController | undefined
 
 export interface Toast {
   id: string
   message: string
   type: 'success' | 'error' | 'info'
+}
+
+interface CartridgeListQuery {
+  page: number
+  pageSize: number
+  search: string
+  status: string
+  sortField: CartridgeSortField
+  sortDesc: boolean
 }
 
 interface CartridgeState {
@@ -14,6 +33,7 @@ interface CartridgeState {
   totalCount: number
   loading: boolean
   error: string | null
+  listQuery: CartridgeListQuery
 
   // Уведомления
   toasts: Toast[]
@@ -28,7 +48,14 @@ interface CartridgeState {
   } | null
 
   // Действия
-  fetchCartridges: (page: number, pageSize: number, search: string, status: string) => Promise<void>
+  fetchCartridges: (
+    page: number,
+    pageSize: number,
+    search: string,
+    status: string,
+    sortField?: CartridgeSortField,
+    sortDesc?: boolean
+  ) => Promise<void>
   getCartridge: (id: string) => Promise<Cartridge>
   registerCartridge: (id: string, model: string) => Promise<Cartridge>
   sendToRefill: (cartridgeId: string, comment: string) => Promise<Cartridge>
@@ -43,11 +70,24 @@ interface CartridgeState {
   clearError: () => void
 }
 
+const refreshCurrentCartridgeList = (get: () => CartridgeState) => {
+  const { page, pageSize, search, status, sortField, sortDesc } = get().listQuery
+  return get().fetchCartridges(page, pageSize, search, status, sortField, sortDesc)
+}
+
 export const useCartridgeStore = create<CartridgeState>((set, get) => ({
   cartridges: [],
   totalCount: 0,
   loading: false,
   error: null,
+  listQuery: {
+    page: 1,
+    pageSize: 50,
+    search: '',
+    status: '',
+    sortField: 'createdAt',
+    sortDesc: true,
+  },
   toasts: [],
   globalStats: null,
 
@@ -67,12 +107,24 @@ export const useCartridgeStore = create<CartridgeState>((set, get) => ({
     set(state => ({ toasts: state.toasts.filter(t => t.id !== id) }))
   },
 
-  fetchCartridges: async (page, pageSize, search, status) => {
-    set({ loading: true, error: null })
+  fetchCartridges: async (page, pageSize, search, status, sortField = 'createdAt', sortDesc = true) => {
+    const requestId = ++latestCartridgeListRequest
+    cartridgeListRequestController?.abort()
+    const controller = new AbortController()
+    cartridgeListRequestController = controller
+    set({
+      loading: true,
+      error: null,
+      listQuery: { page, pageSize, search, status, sortField, sortDesc },
+    })
     try {
-      const data = await cartridgeApi.list(page, pageSize, search, status)
+      const data = await cartridgeApi.list(page, pageSize, search, status, sortField, sortDesc, controller.signal)
+      if (requestId !== latestCartridgeListRequest) return
+      cartridgeListRequestController = undefined
       set({ cartridges: data.cartridges, totalCount: data.totalCount, loading: false })
     } catch (err: unknown) {
+      if (requestId !== latestCartridgeListRequest) return
+      cartridgeListRequestController = undefined
       const message = getApiErrorMessage(err, i18n.t('errors.fetchCartridges'))
       set({ error: message, loading: false })
       get().addToast(message, 'error')
@@ -90,7 +142,7 @@ export const useCartridgeStore = create<CartridgeState>((set, get) => ({
       set({ loading: false })
       get().addToast(i18n.t('toasts.cartridgeRegistered', { id }), 'success')
       // Обновляем список
-      get().fetchCartridges(1, 50, '', '')
+      refreshCurrentCartridgeList(get)
       return cartridge
     } catch (err: unknown) {
       const message = getApiErrorMessage(err, i18n.t('errors.registerCartridge'))
@@ -106,7 +158,7 @@ export const useCartridgeStore = create<CartridgeState>((set, get) => ({
       const cartridge = await operationApi.sendToRefill(cartridgeId, comment)
       set({ loading: false })
       get().addToast(i18n.t('toasts.sentToRefill', { id: cartridgeId }), 'success')
-      get().fetchCartridges(1, 50, '', '')
+      refreshCurrentCartridgeList(get)
       return cartridge
     } catch (err: unknown) {
       const message = getApiErrorMessage(err, i18n.t('errors.sendToRefill'))
@@ -125,7 +177,7 @@ export const useCartridgeStore = create<CartridgeState>((set, get) => ({
         i18n.t('toasts.receivedFromRefill', { id: cartridgeId, count: cartridge.totalRefills }),
         'success'
       )
-      get().fetchCartridges(1, 50, '', '')
+      refreshCurrentCartridgeList(get)
       return cartridge
     } catch (err: unknown) {
       const message = getApiErrorMessage(err, i18n.t('errors.receiveFromRefill'))
@@ -142,7 +194,7 @@ export const useCartridgeStore = create<CartridgeState>((set, get) => ({
       set({ loading: false })
       get().addToast(i18n.t('toasts.cartridgeRetired', { id: cartridgeId }), 'success')
       await Promise.all([
-        get().fetchCartridges(1, 1000, '', ''),
+        refreshCurrentCartridgeList(get),
         get().fetchGlobalStats(),
       ])
       return cartridge

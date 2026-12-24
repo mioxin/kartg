@@ -72,9 +72,17 @@ func TestCartridgeSearchAndPagination(t *testing.T) {
 	at := time.Unix(100, 0).UTC()
 	require.NoError(t, db.Create(&[]models.Cartridge{
 		{ID: "A2", Model: "Принтер", CreatedAt: at},
-		{ID: "A1", Model: "HP 12", CreatedAt: at},
-		{ID: "A3", Model: "HP12", CreatedAt: at, Status: models.CartridgeStatusRetired},
+		{ID: "A1", Model: "HP 12", CreatedAt: at.Add(time.Hour)},
+		{ID: "A3", Model: "HP12", CreatedAt: at.Add(time.Hour), Status: models.CartridgeStatusRetired},
 	}).Error)
+	all, err := svc.ListCartridges(t.Context(), &proto.ListCartridgesRequest{})
+	require.NoError(t, err)
+	require.Len(t, all.Cartridges, 3)
+	require.Equal(t, []string{"A1", "A3", "A2"}, []string{
+		all.Cartridges[0].Id,
+		all.Cartridges[1].Id,
+		all.Cartridges[2].Id,
+	})
 	for _, tt := range []struct {
 		name, search string
 		want         int32
@@ -99,6 +107,106 @@ func TestCartridgeSearchAndPagination(t *testing.T) {
 		}
 		require.Len(t, got.Cartridges, 1)
 		require.Equal(t, []string{"A1", "A2"}[page-1], got.Cartridges[0].Id)
+	}
+}
+
+func TestCartridgeSortingAcrossPages(t *testing.T) {
+	db := setupTestDB(t)
+	svc := NewCartridgeServiceServer(repository.New(db), nil)
+	base := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, db.Create(&[]models.Cartridge{
+		{ID: "A", Model: "Alpha", Status: models.CartridgeStatusInUse, TotalRefills: 2, CreatedAt: base.AddDate(0, 0, 1)},
+		{ID: "B", Model: "Zeta", Status: models.CartridgeStatusRetired, TotalRefills: 1, CreatedAt: base},
+		{ID: "C", Model: "Alpha", Status: models.CartridgeStatusRetired, TotalRefills: 3, CreatedAt: base.AddDate(0, 0, 2)},
+		{ID: "D", Model: "Zeta", Status: models.CartridgeStatusInUse, TotalRefills: 3, CreatedAt: base.AddDate(0, 0, 2)},
+	}).Error)
+
+	tests := []struct {
+		name      string
+		field     proto.CartridgeSortField
+		direction proto.CartridgeSortDirection
+		want      []string
+	}{
+		{
+			name:      "id ascending",
+			field:     proto.CartridgeSortField_CARTRIDGE_SORT_FIELD_ID,
+			direction: proto.CartridgeSortDirection_CARTRIDGE_SORT_DIRECTION_ASCENDING,
+			want:      []string{"A", "B", "C", "D"},
+		},
+		{
+			name:      "id descending",
+			field:     proto.CartridgeSortField_CARTRIDGE_SORT_FIELD_ID,
+			direction: proto.CartridgeSortDirection_CARTRIDGE_SORT_DIRECTION_DESCENDING,
+			want:      []string{"D", "C", "B", "A"},
+		},
+		{
+			name:      "model ascending",
+			field:     proto.CartridgeSortField_CARTRIDGE_SORT_FIELD_MODEL,
+			direction: proto.CartridgeSortDirection_CARTRIDGE_SORT_DIRECTION_ASCENDING,
+			want:      []string{"A", "C", "B", "D"},
+		},
+		{
+			name:      "model descending",
+			field:     proto.CartridgeSortField_CARTRIDGE_SORT_FIELD_MODEL,
+			direction: proto.CartridgeSortDirection_CARTRIDGE_SORT_DIRECTION_DESCENDING,
+			want:      []string{"B", "D", "A", "C"},
+		},
+		{
+			name:      "status ascending",
+			field:     proto.CartridgeSortField_CARTRIDGE_SORT_FIELD_STATUS,
+			direction: proto.CartridgeSortDirection_CARTRIDGE_SORT_DIRECTION_ASCENDING,
+			want:      []string{"A", "D", "B", "C"},
+		},
+		{
+			name:      "status descending",
+			field:     proto.CartridgeSortField_CARTRIDGE_SORT_FIELD_STATUS,
+			direction: proto.CartridgeSortDirection_CARTRIDGE_SORT_DIRECTION_DESCENDING,
+			want:      []string{"B", "C", "A", "D"},
+		},
+		{
+			name:      "refills ascending",
+			field:     proto.CartridgeSortField_CARTRIDGE_SORT_FIELD_TOTAL_REFILLS,
+			direction: proto.CartridgeSortDirection_CARTRIDGE_SORT_DIRECTION_ASCENDING,
+			want:      []string{"B", "A", "C", "D"},
+		},
+		{
+			name:      "refills descending",
+			field:     proto.CartridgeSortField_CARTRIDGE_SORT_FIELD_TOTAL_REFILLS,
+			direction: proto.CartridgeSortDirection_CARTRIDGE_SORT_DIRECTION_DESCENDING,
+			want:      []string{"C", "D", "A", "B"},
+		},
+		{
+			name:      "date ascending",
+			field:     proto.CartridgeSortField_CARTRIDGE_SORT_FIELD_CREATED_AT,
+			direction: proto.CartridgeSortDirection_CARTRIDGE_SORT_DIRECTION_ASCENDING,
+			want:      []string{"B", "A", "C", "D"},
+		},
+		{
+			name:      "date descending",
+			field:     proto.CartridgeSortField_CARTRIDGE_SORT_FIELD_CREATED_AT,
+			direction: proto.CartridgeSortDirection_CARTRIDGE_SORT_DIRECTION_DESCENDING,
+			want:      []string{"C", "D", "A", "B"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := make([]string, 0, len(tt.want))
+			for page := int32(1); page <= 2; page++ {
+				response, err := svc.ListCartridges(t.Context(), &proto.ListCartridgesRequest{
+					Page:          page,
+					PageSize:      2,
+					SortField:     tt.field,
+					SortDirection: tt.direction,
+				})
+				require.NoError(t, err)
+				require.EqualValues(t, len(tt.want), response.TotalCount)
+				for _, cartridge := range response.Cartridges {
+					got = append(got, cartridge.Id)
+				}
+			}
+			require.Equal(t, tt.want, got)
+		})
 	}
 }
 

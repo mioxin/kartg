@@ -3,7 +3,7 @@ import {
   createColumnHelper,
   flexRender,
   getCoreRowModel,
-  getSortedRowModel,
+  OnChangeFn,
   SortingState,
   useReactTable,
 } from '@tanstack/react-table'
@@ -17,6 +17,8 @@ const columnHelper = createColumnHelper<Cartridge>()
 
 interface CartridgeTableProps {
   cartridges: Cartridge[]
+  sorting: SortingState
+  onSortingChange: OnChangeFn<SortingState>
   canOperate: boolean
   onSendToRefill: (id: string) => void
   onReceiveFromRefill: (id: string) => void
@@ -26,6 +28,8 @@ interface CartridgeTableProps {
 
 export const CartridgeTable: React.FC<CartridgeTableProps> = ({
   cartridges,
+  sorting,
+  onSortingChange,
   canOperate,
   onSendToRefill,
   onReceiveFromRefill,
@@ -34,7 +38,6 @@ export const CartridgeTable: React.FC<CartridgeTableProps> = ({
 }) => {
   const { t } = useTranslation()
   const locale = getCurrentLocale()
-  const [sorting, setSorting] = React.useState<SortingState>([])
 
   const columns = useMemo(() => [
     columnHelper.accessor('id', {
@@ -64,7 +67,16 @@ export const CartridgeTable: React.FC<CartridgeTableProps> = ({
       cell: info => info.getValue(),
     }),
     columnHelper.accessor('status', {
-      header: t('cartridges.colStatus'),
+      header: ({ column }) => (
+        <button
+          className="flex items-center space-x-1 hover:text-gray-700 font-medium"
+          onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}
+        >
+          <span>{t('cartridges.colStatus')}</span>
+          {column.getIsSorted() === 'asc' && <span>↑</span>}
+          {column.getIsSorted() === 'desc' && <span>↓</span>}
+        </button>
+      ),
       cell: info => {
         const display = getCartridgeStatusDisplay(info.getValue(), t)
         return (
@@ -158,9 +170,10 @@ export const CartridgeTable: React.FC<CartridgeTableProps> = ({
     state: {
       sorting,
     },
-    onSortingChange: setSorting,
+    onSortingChange,
     getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
+    manualSorting: true,
+    enableSortingRemoval: false,
   })
 
   return (

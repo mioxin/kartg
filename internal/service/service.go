@@ -163,7 +163,33 @@ func (s *CartridgeServiceServer) ListCartridges(ctx context.Context, req *proto.
 	}
 
 	offset, limit := calculatePagination(req.Page, req.PageSize)
-	cartridges, total, err := s.repo.List(ctx, req.Search, cartridgeStatus, offset, limit)
+	sortField := models.CartridgeSortFieldCreatedAt
+	switch req.SortField {
+	case proto.CartridgeSortField_CARTRIDGE_SORT_FIELD_UNSPECIFIED,
+		proto.CartridgeSortField_CARTRIDGE_SORT_FIELD_CREATED_AT:
+	case proto.CartridgeSortField_CARTRIDGE_SORT_FIELD_ID:
+		sortField = models.CartridgeSortFieldID
+	case proto.CartridgeSortField_CARTRIDGE_SORT_FIELD_MODEL:
+		sortField = models.CartridgeSortFieldModel
+	case proto.CartridgeSortField_CARTRIDGE_SORT_FIELD_STATUS:
+		sortField = models.CartridgeSortFieldStatus
+	case proto.CartridgeSortField_CARTRIDGE_SORT_FIELD_TOTAL_REFILLS:
+		sortField = models.CartridgeSortFieldTotalRefills
+	default:
+		return nil, status.Error(codes.InvalidArgument, "error.invalid_argument")
+	}
+
+	sortDesc := true
+	switch req.SortDirection {
+	case proto.CartridgeSortDirection_CARTRIDGE_SORT_DIRECTION_UNSPECIFIED,
+		proto.CartridgeSortDirection_CARTRIDGE_SORT_DIRECTION_DESCENDING:
+	case proto.CartridgeSortDirection_CARTRIDGE_SORT_DIRECTION_ASCENDING:
+		sortDesc = false
+	default:
+		return nil, status.Error(codes.InvalidArgument, "error.invalid_argument")
+	}
+
+	cartridges, total, err := s.repo.List(ctx, req.Search, cartridgeStatus, offset, limit, sortField, sortDesc)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "error.internal")
 	}

@@ -62,15 +62,37 @@ export interface ListCartridgesResponse {
   totalCount: number
 }
 
+export type CartridgeSortField = 'id' | 'model' | 'status' | 'totalRefills' | 'createdAt'
+
+const cartridgeSortFieldProto: Record<CartridgeSortField, string> = {
+  id: 'CARTRIDGE_SORT_FIELD_ID',
+  model: 'CARTRIDGE_SORT_FIELD_MODEL',
+  status: 'CARTRIDGE_SORT_FIELD_STATUS',
+  totalRefills: 'CARTRIDGE_SORT_FIELD_TOTAL_REFILLS',
+  createdAt: 'CARTRIDGE_SORT_FIELD_CREATED_AT',
+}
+
 export const cartridgeApi = {
-  list: async (page = 1, pageSize = 50, search = '', status = ''): Promise<ListCartridgesResponse> => {
+  list: async (
+    page = 1,
+    pageSize = 50,
+    search = '',
+    status = '',
+    sortField: CartridgeSortField = 'createdAt',
+    sortDesc = true,
+    signal?: AbortSignal
+  ): Promise<ListCartridgesResponse> => {
     const params = new URLSearchParams({
       page: page.toString(),
       page_size: pageSize.toString(),
       ...(search && { search }),
       ...(status && { status }),
+      sort_field: cartridgeSortFieldProto[sortField],
+      sort_direction: sortDesc
+        ? 'CARTRIDGE_SORT_DIRECTION_DESCENDING'
+        : 'CARTRIDGE_SORT_DIRECTION_ASCENDING',
     })
-    const response = await api.get(`/cartridges?${params}`)
+    const response = await api.get(`/cartridges?${params}`, { signal })
     return response.data
   },
 

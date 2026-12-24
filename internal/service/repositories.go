@@ -10,7 +10,7 @@ import (
 type CartridgeRepository interface {
 	FindByID(context.Context, string) (*models.Cartridge, error)
 	Register(context.Context, string, string) (*models.Cartridge, error)
-	List(context.Context, string, models.CartridgeStatus, int, int) ([]models.Cartridge, int64, error)
+	List(context.Context, string, models.CartridgeStatus, int, int, models.CartridgeSortField, bool) ([]models.Cartridge, int64, error)
 }
 
 type ModelRepository interface {

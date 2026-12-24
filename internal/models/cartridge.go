@@ -16,6 +16,16 @@ const (
 	CartridgeStatusRetired   CartridgeStatus = "Retired"
 )
 
+type CartridgeSortField string
+
+const (
+	CartridgeSortFieldID           CartridgeSortField = "id"
+	CartridgeSortFieldModel        CartridgeSortField = "model"
+	CartridgeSortFieldStatus       CartridgeSortField = "status"
+	CartridgeSortFieldTotalRefills CartridgeSortField = "total_refills"
+	CartridgeSortFieldCreatedAt    CartridgeSortField = "created_at"
+)
+
 // Cartridge представляет картридж для лазерного принтера
 type Cartridge struct {
 	ID           string          `gorm:"primaryKey;size:100" json:"id"`

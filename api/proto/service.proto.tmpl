@@ -17,6 +17,23 @@ enum CartridgeStatus {
   CARTRIDGE_STATUS_RETIRED = 3; // Утилизирован
 }
 
+// Поле сортировки списка картриджей
+enum CartridgeSortField {
+  CARTRIDGE_SORT_FIELD_UNSPECIFIED = 0;
+  CARTRIDGE_SORT_FIELD_ID = 1;
+  CARTRIDGE_SORT_FIELD_MODEL = 2;
+  CARTRIDGE_SORT_FIELD_STATUS = 3;
+  CARTRIDGE_SORT_FIELD_TOTAL_REFILLS = 4;
+  CARTRIDGE_SORT_FIELD_CREATED_AT = 5;
+}
+
+// Направление сортировки списка картриджей
+enum CartridgeSortDirection {
+  CARTRIDGE_SORT_DIRECTION_UNSPECIFIED = 0;
+  CARTRIDGE_SORT_DIRECTION_ASCENDING = 1;
+  CARTRIDGE_SORT_DIRECTION_DESCENDING = 2;
+}
+
 // Тип операции
 enum OperationType {
   OPERATION_TYPE_UNSPECIFIED = 0;
@@ -64,6 +81,8 @@ message ListCartridgesRequest {
   int32 page_size = 2; // Размер страницы
   string search = 3; // Поисковый запрос
   CartridgeStatus status = 4; // Фильтр по статусу
+  CartridgeSortField sort_field = 5; // Поле сортировки
+  CartridgeSortDirection sort_direction = 6; // Направление сортировки
 }
 
 // Ответ со списком картриджей
