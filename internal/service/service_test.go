@@ -12,6 +12,8 @@ import (
 	"github.com/mioxin/kartg/internal/models"
 	repository "github.com/mioxin/kartg/internal/repository/gorm"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"gorm.io/gorm"
 )
@@ -25,10 +27,6 @@ var (
 func setupTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 
-	if err := i18n.InitLocalizer(); err != nil {
-		t.Fatalf("Не удалось инициализировать локализатор: %v", err)
-	}
-
 	db, err := database.Open(database.Config{
 		DBPath:   ":memory:",
 		LogLevel: "error",
@@ -37,19 +35,15 @@ func setupTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("Не удалось создать тестовую БД: %v", err)
 	}
 
-	if err := database.Migrate(t.Context(), db); err != nil {
-		t.Fatalf("Ошибка миграции: %v", err)
-	}
-
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatalf("Ошибка получения SQL подключения: %v", err)
-	}
 	t.Cleanup(func() {
-		if err := sqlDB.Close(); err != nil {
+		if err := database.Close(db); err != nil {
 			t.Errorf("Ошибка закрытия тестовой БД: %v", err)
 		}
 	})
+
+	if err := database.Migrate(t.Context(), db); err != nil {
+		t.Fatalf("Ошибка миграции: %v", err)
+	}
 
 	return db
 }
@@ -116,247 +110,114 @@ func TestCartridgeService_RegisterCartridge(t *testing.T) {
 	}
 }
 
-// TestOperationService_SendToRefill тестирует отправку на заправку
 func TestOperationService_SendToRefill(t *testing.T) {
-	testDB := setupTestDB(t)
-
-	cartridgeRepo := repository.New(testDB)
-	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo, nil)
-	operationSvc := NewOperationServiceServer(repository.New(testDB), testCustomer, testSupplier, nil)
-	ctx := context.Background()
-
-	// Создаем тестовый картридж
-	_, err := cartridgeSvc.RegisterCartridge(ctx, &proto.RegisterCartridgeRequest{
-		Id:    "CART-001",
-		Model: "HP 12A",
-	})
-	if err != nil {
-		t.Fatalf("Не удалось создать картридж: %v", err)
-	}
-
-	tests := []struct {
-		name        string
-		id          string
-		wantErr     bool
-		errContains string
+	const id = "CART-001"
+	for _, tt := range []struct {
+		name    string
+		initial models.CartridgeStatus
+		code    codes.Code
+		key     string
 	}{
-		{
-			name:    "Успешная отправка на заправку",
-			id:      "CART-001",
-			wantErr: false,
-		},
-		{
-			name:        "Повторная отправка (уже на заправке)",
-			id:          "CART-001",
-			wantErr:     true,
-			errContains: "cartridge_already_refilling",
-		},
-		{
-			name:    "Отправка несуществующего картриджа",
-			id:      "CART-999",
-			wantErr: true,
-		},
-	}
-
-	for _, tt := range tests {
+		{"Успешная отправка на заправку", models.CartridgeStatusInUse, codes.OK, ""},
+		{"Повторная отправка (уже на заправке)", models.CartridgeStatusRefilling, codes.FailedPrecondition, "cartridge_already_refilling"},
+		{"Отправка несуществующего картриджа", "", codes.NotFound, "cartridge_not_found"},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			req := &proto.SendToRefillRequest{
-				CartridgeId: tt.id,
+			db := setupTestDB(t).WithContext(t.Context())
+			if tt.initial != "" {
+				require.NoError(t, db.Create(&models.Cartridge{ID: id, Status: tt.initial, TotalRefills: 7}).Error)
+			}
+			svc := NewOperationServiceServer(repository.New(db), testCustomer, testSupplier, nil)
+			resp, err := svc.SendToRefill(t.Context(), &proto.SendToRefillRequest{
+				CartridgeId: id,
 				Comment:     "Тестовая заправка",
-			}
-
-			resp, err := operationSvc.SendToRefill(ctx, req)
-
-			if tt.wantErr {
-				if err == nil {
-					t.Errorf("Ожидалась ошибка, но получено nil")
-				}
-				if tt.errContains != "" && err != nil && !contains(err.Error(), tt.errContains) {
-					t.Errorf("Ожидалась ошибка содержащая '%s', получено: %v", tt.errContains, err)
-				}
+			})
+			require.Equal(t, tt.code, status.Code(err))
+			var events []models.Transaction
+			require.NoError(t, db.Unscoped().Find(&events).Error)
+			if tt.code != codes.OK {
+				require.Equal(t, tt.key, status.Convert(err).Message())
+				require.Empty(t, events)
 				return
 			}
-
-			if err != nil {
-				t.Errorf("Не ожидалась ошибка, но получено: %v", err)
-				return
-			}
-
-			if resp == nil {
-				t.Errorf("Ответ не должен быть nil")
-				return
-			}
-
-			if resp.Status != proto.CartridgeStatus_CARTRIDGE_STATUS_REFILLING {
-				t.Errorf("Ожидался статус REFILLING, получен %v", resp.Status)
-			}
+			require.NotNil(t, resp)
+			require.Equal(t, proto.CartridgeStatus_CARTRIDGE_STATUS_REFILLING, resp.Status)
+			require.EqualValues(t, 7, resp.TotalRefills)
+			require.Len(t, events, 1)
+			require.Equal(t, models.OperationTypeSendToRefill, events[0].Type)
 		})
 	}
 }
 
-// TestOperationService_ReceiveFromRefill тестирует прием с заправки
 func TestOperationService_ReceiveFromRefill(t *testing.T) {
-	testDB := setupTestDB(t)
-
-	cartridgeRepo := repository.New(testDB)
-	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo, nil)
-	operationSvc := NewOperationServiceServer(repository.New(testDB), testCustomer, testSupplier, nil)
-	ctx := context.Background()
-
-	// Создаем и отправляем картридж на заправку
-	_, err := cartridgeSvc.RegisterCartridge(ctx, &proto.RegisterCartridgeRequest{
-		Id:    "CART-002",
-		Model: "Canon 725",
-	})
-	if err != nil {
-		t.Fatalf("Не удалось создать картридж: %v", err)
-	}
-
-	_, err = operationSvc.SendToRefill(ctx, &proto.SendToRefillRequest{
-		CartridgeId: "CART-002",
-	})
-	if err != nil {
-		t.Fatalf("Не удалось отправить на заправку: %v", err)
-	}
-
-	tests := []struct {
-		name         string
-		id           string
-		wantErr      bool
-		checkRefills bool
+	const id = "CART-002"
+	for _, tt := range []struct {
+		name    string
+		initial models.CartridgeStatus
+		code    codes.Code
+		key     string
 	}{
-		{
-			name:         "Успешный прием с заправки",
-			id:           "CART-002",
-			wantErr:      false,
-			checkRefills: true,
-		},
-		{
-			name:    "Прием картриджа не с заправки",
-			id:      "CART-002",
-			wantErr: true,
-		},
-	}
-
-	var initialRefills int32 = 0
-
-	for _, tt := range tests {
+		{"Успешный прием с заправки", models.CartridgeStatusRefilling, codes.OK, ""},
+		{"Прием картриджа не с заправки", models.CartridgeStatusInUse, codes.FailedPrecondition, "cartridge_not_in_refilling"},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			// Получаем текущее количество заправок
-			cart, _ := cartridgeSvc.GetCartridge(ctx, &proto.GetCartridgeRequest{Id: tt.id})
-			if cart != nil {
-				initialRefills = cart.TotalRefills
-			}
-
-			req := &proto.ReceiveFromRefillRequest{
-				CartridgeId: tt.id,
+			db := setupTestDB(t).WithContext(t.Context())
+			require.NoError(t, db.Create(&models.Cartridge{ID: id, Status: tt.initial, TotalRefills: 7}).Error)
+			svc := NewOperationServiceServer(repository.New(db), testCustomer, testSupplier, nil)
+			resp, err := svc.ReceiveFromRefill(t.Context(), &proto.ReceiveFromRefillRequest{
+				CartridgeId: id,
 				Comment:     "Принят после заправки",
-			}
-
-			resp, err := operationSvc.ReceiveFromRefill(ctx, req)
-
-			if tt.wantErr {
-				if err == nil {
-					t.Errorf("Ожидалась ошибка, но получено nil")
-				}
+			})
+			require.Equal(t, tt.code, status.Code(err))
+			var events []models.Transaction
+			require.NoError(t, db.Unscoped().Find(&events).Error)
+			if tt.code != codes.OK {
+				require.Equal(t, tt.key, status.Convert(err).Message())
+				require.Empty(t, events)
 				return
 			}
-
-			if err != nil {
-				t.Errorf("Не ожидалась ошибка, но получено: %v", err)
-				return
-			}
-
-			if resp == nil {
-				t.Errorf("Ответ не должен быть nil")
-				return
-			}
-
-			if resp.Status != proto.CartridgeStatus_CARTRIDGE_STATUS_IN_USE {
-				t.Errorf("Ожидался статус IN_USE, получен %v", resp.Status)
-			}
-
-			if tt.checkRefills && resp.TotalRefills != initialRefills+1 {
-				t.Errorf("Ожидалось увеличение счетчика заправок с %d до %d, получено %d",
-					initialRefills, initialRefills+1, resp.TotalRefills)
-			}
+			require.NotNil(t, resp)
+			require.Equal(t, proto.CartridgeStatus_CARTRIDGE_STATUS_IN_USE, resp.Status)
+			require.EqualValues(t, 8, resp.TotalRefills)
+			require.Len(t, events, 1)
+			require.Equal(t, models.OperationTypeReceiveFromRefill, events[0].Type)
 		})
 	}
 }
 
-// TestOperationService_RetireCartridge тестирует утилизацию картриджа
 func TestOperationService_RetireCartridge(t *testing.T) {
-	testDB := setupTestDB(t)
-
-	cartridgeRepo := repository.New(testDB)
-	cartridgeSvc := NewCartridgeServiceServer(cartridgeRepo, nil)
-	operationSvc := NewOperationServiceServer(repository.New(testDB), testCustomer, testSupplier, nil)
-	ctx := context.Background()
-
-	// Создаем тестовый картридж
-	_, err := cartridgeSvc.RegisterCartridge(ctx, &proto.RegisterCartridgeRequest{
-		Id:    "CART-003",
-		Model: "HP 13A",
-	})
-	if err != nil {
-		t.Fatalf("Не удалось создать картридж: %v", err)
-	}
-
-	tests := []struct {
-		name        string
-		id          string
-		wantErr     bool
-		errContains string
+	const id = "CART-003"
+	for _, tt := range []struct {
+		name    string
+		initial models.CartridgeStatus
+		code    codes.Code
+		key     string
 	}{
-		{
-			name:    "Успешная утилизация",
-			id:      "CART-003",
-			wantErr: false,
-		},
-		{
-			name:        "Повторная утилизация",
-			id:          "CART-003",
-			wantErr:     true,
-			errContains: "cartridge_already_retired",
-		},
-	}
-
-	for _, tt := range tests {
+		{"Успешная утилизация", models.CartridgeStatusInUse, codes.OK, ""},
+		{"Повторная утилизация", models.CartridgeStatusRetired, codes.FailedPrecondition, "cartridge_already_retired"},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			req := &proto.RetireCartridgeRequest{
-				CartridgeId: tt.id,
+			db := setupTestDB(t).WithContext(t.Context())
+			require.NoError(t, db.Create(&models.Cartridge{ID: id, Status: tt.initial, TotalRefills: 7}).Error)
+			svc := NewOperationServiceServer(repository.New(db), testCustomer, testSupplier, nil)
+			resp, err := svc.RetireCartridge(t.Context(), &proto.RetireCartridgeRequest{
+				CartridgeId: id,
 				Comment:     "Списан по причине износа",
-			}
-
-			resp, err := operationSvc.RetireCartridge(ctx, req)
-
-			if tt.wantErr {
-				if err == nil {
-					t.Errorf("Ожидалась ошибка, но получено nil")
-				}
-				if tt.errContains != "" && err != nil && !contains(err.Error(), tt.errContains) {
-					t.Errorf("Ожидалась ошибка содержащая '%s', получено: %v", tt.errContains, err)
-				}
+			})
+			require.Equal(t, tt.code, status.Code(err))
+			var events []models.Transaction
+			require.NoError(t, db.Unscoped().Find(&events).Error)
+			if tt.code != codes.OK {
+				require.Equal(t, tt.key, status.Convert(err).Message())
+				require.Empty(t, events)
 				return
 			}
-
-			if err != nil {
-				t.Errorf("Не ожидалась ошибка, но получено: %v", err)
-				return
-			}
-
-			if resp == nil {
-				t.Errorf("Ответ не должен быть nil")
-				return
-			}
-
-			if resp.Status != proto.CartridgeStatus_CARTRIDGE_STATUS_RETIRED {
-				t.Errorf("Ожидался статус RETIRED, получен %v", resp.Status)
-			}
-
-			if resp.RetiredAt == nil {
-				t.Errorf("Ожидалась дата утилизации, получено nil")
-			}
+			require.NotNil(t, resp)
+			require.Equal(t, proto.CartridgeStatus_CARTRIDGE_STATUS_RETIRED, resp.Status)
+			require.EqualValues(t, 7, resp.TotalRefills)
+			require.NotNil(t, resp.RetiredAt)
+			require.Len(t, events, 1)
+			require.Equal(t, models.OperationTypeRetirement, events[0].Type)
 		})
 	}
 }
@@ -689,6 +550,10 @@ func findSubstring(s, substr string) bool {
 
 // TestMain запускается перед всеми тестами
 func TestMain(m *testing.M) {
+	if err := i18n.InitLocalizer(); err != nil {
+		panic(err)
+	}
+
 	previousLogLevel, hadLogLevel := os.LookupEnv("LOG_LEVEL")
 	if err := os.Setenv("LOG_LEVEL", "error"); err != nil {
 		panic(err)

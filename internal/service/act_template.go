@@ -2,8 +2,8 @@ package service
 
 import (
 	"bytes"
+	"html/template"
 	"sort"
-	"text/template"
 
 	"github.com/mioxin/kartg/internal/i18n"
 	"github.com/mioxin/kartg/internal/models"
@@ -78,29 +78,29 @@ th { background-color: #f5f5f5; }
 </html>`
 
 type TypeBreakdown struct {
-	ModelType       string
-	Count           int
+	ModelType        string
+	Count            int
 	CartridgesOfType string
 }
 
 type ActData struct {
-	Cartridges         []models.Cartridge
-	TotalCount         int
-	TypeBreakdown      []TypeBreakdown
-	Date               string
-	Customer           string
-	Supplier           string
-	Lang               string
-	Title              string
-	IssuedBy           string
-	To                 string
+	Cartridges          []models.Cartridge
+	TotalCount          int
+	TypeBreakdown       []TypeBreakdown
+	Date                string
+	Customer            string
+	Supplier            string
+	Lang                string
+	Title               string
+	IssuedBy            string
+	To                  string
 	FollowingCartridges string
-	TotalIssued        string
-	CartridgeIDHeader  string
-	ModelHeader        string
-	SignatureCustomer  string
+	TotalIssued         string
+	CartridgeIDHeader   string
+	ModelHeader         string
+	SignatureCustomer   string
 	SignatureContractor string
-	DateLabel          string
+	DateLabel           string
 }
 
 var actTemplate *template.Template
@@ -136,8 +136,8 @@ func generateActHTML(cartridges []models.Cartridge, date, customer, supplier str
 	var typeBreakdown []TypeBreakdown
 	for _, modelType := range sortedModelTypes {
 		typeBreakdown = append(typeBreakdown, TypeBreakdown{
-			ModelType:       modelType,
-			Count:           typeCount[modelType],
+			ModelType: modelType,
+			Count:     typeCount[modelType],
 			CartridgesOfType: i18n.TR(lang, "act.cartridges_of_type", map[string]interface{}{
 				"ModelType": modelType,
 				"Count":     typeCount[modelType],
@@ -146,23 +146,23 @@ func generateActHTML(cartridges []models.Cartridge, date, customer, supplier str
 	}
 
 	data := ActData{
-		Cartridges:            cartridges,
-		TotalCount:            len(cartridges),
-		TypeBreakdown:         typeBreakdown,
-		Date:                  date,
-		Customer:              customer,
-		Supplier:              supplier,
-		Lang:                  string(lang),
-		Title:                 i18n.TR(lang, "act.title", nil),
-		IssuedBy:              i18n.TR(lang, "act.issued_by", nil),
-		To:                    i18n.TR(lang, "act.to", nil),
-		FollowingCartridges:   i18n.TR(lang, "act.following_cartridges", nil),
-		TotalIssued:           i18n.TR(lang, "act.total_issued", map[string]interface{}{"TotalCount": len(cartridges)}),
-		CartridgeIDHeader:     i18n.TR(lang, "export.header.cartridge_id", nil),
-		ModelHeader:           i18n.TR(lang, "export.header.model", nil),
-		SignatureCustomer:     i18n.TR(lang, "act.signature_customer", nil),
-		SignatureContractor:   i18n.TR(lang, "act.signature_contractor", nil),
-		DateLabel:             i18n.TR(lang, "act.date", nil),
+		Cartridges:          cartridges,
+		TotalCount:          len(cartridges),
+		TypeBreakdown:       typeBreakdown,
+		Date:                date,
+		Customer:            customer,
+		Supplier:            supplier,
+		Lang:                string(lang),
+		Title:               i18n.TR(lang, "act.title", nil),
+		IssuedBy:            i18n.TR(lang, "act.issued_by", nil),
+		To:                  i18n.TR(lang, "act.to", nil),
+		FollowingCartridges: i18n.TR(lang, "act.following_cartridges", nil),
+		TotalIssued:         i18n.TR(lang, "act.total_issued", map[string]interface{}{"TotalCount": len(cartridges)}),
+		CartridgeIDHeader:   i18n.TR(lang, "export.header.cartridge_id", nil),
+		ModelHeader:         i18n.TR(lang, "export.header.model", nil),
+		SignatureCustomer:   i18n.TR(lang, "act.signature_customer", nil),
+		SignatureContractor: i18n.TR(lang, "act.signature_contractor", nil),
+		DateLabel:           i18n.TR(lang, "act.date", nil),
 	}
 
 	var buf bytes.Buffer

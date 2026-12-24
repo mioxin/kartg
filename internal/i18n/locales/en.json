@@ -58,6 +58,7 @@
   "auth.invalid_username_chars": "Only Latin letters, digits and underscore are allowed in username",
   "auth.account_changed": "Account has changed; refresh the user list",
 
+  "error_internal": "Internal server error",
   "error.internal": "Internal server error",
   "error.invalid_request": "Invalid request",
   "error.method_not_allowed": "Method not allowed",
@@ -85,11 +86,12 @@
   "error.act_date_failed": "Error getting send date",
 
   "export.success": "Export completed successfully",
-  "export.error": "Error during export: {{.Error}}",
+  "export.error": "Error during export",
   "export.refills.success": "Export of refill statistics completed successfully",
   "export.refills.error": "Error exporting refill statistics: {{.Error}}",
   "export.history.error": "Error exporting cartridge history: {{.Error}}",
   "export.header.period": "Period",
+  "export.header.for_period": "for period",
   "export.header.status": "Status",
   "export.header.no_data": "no data",
   "export.header.no": "No.",

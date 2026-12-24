@@ -104,7 +104,7 @@ func (c *Cartridge) CanRetire() error {
 	if c.Status == CartridgeStatusRetired {
 		return fmt.Errorf("cartridge_already_retired")
 	}
-	return nil
+	return IsValidTransition(c.Status, CartridgeStatusRetired)
 }
 
 // CartridgeModel представляет модель картриджа в справочнике

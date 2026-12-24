@@ -246,17 +246,13 @@ export const CartridgesPage: React.FC = () => {
         />
       </Modal>
 
-      <Modal
-        isOpen={showHistoryModal}
-        onClose={() => setShowHistoryModal(false)}
-        title={t('cartridges.modalHistoryTitle')}
-      >
+      {showHistoryModal && (
         <HistoryModal
           cartridgeId={selectedCartridgeId}
           transactions={history}
           onClose={() => setShowHistoryModal(false)}
         />
-      </Modal>
+      )}
     </div>
   )
 }

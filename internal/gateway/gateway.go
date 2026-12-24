@@ -253,7 +253,7 @@ func (g *Gateway) handleExportRefills() func(http.ResponseWriter, *http.Request,
 			now := time.Now()
 			periodEnd = &now
 		} else {
-			endOfDay := time.Date(periodEnd.Year(), periodEnd.Month(), periodEnd.Day(), 23, 59, 59, int(999*time.Millisecond), periodEnd.Location())
+			endOfDay := periodEnd.AddDate(0, 0, 1).Add(-time.Nanosecond)
 			periodEnd = &endOfDay
 		}
 

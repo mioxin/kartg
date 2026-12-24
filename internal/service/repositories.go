@@ -27,7 +27,7 @@ type AnalyticsRepository interface {
 
 type OperationRepository interface {
 	FindByID(context.Context, string) (*models.Cartridge, error)
-	ApplyOperation(ctx context.Context, expected, next models.CartridgeStatus, event models.Transaction) (time.Duration, error)
+	ApplyOperation(ctx context.Context, expected, next models.CartridgeStatus, expectedRefills int, event models.Transaction) (time.Duration, error)
 	History(ctx context.Context, id string, newestFirst bool) ([]models.Transaction, error)
 	CartridgesByID(context.Context, []string) ([]models.Cartridge, error)
 	RefillingCartridges(context.Context) ([]models.Cartridge, error)

@@ -8,11 +8,11 @@ import (
 	"gorm.io/gorm"
 )
 
-func (r *Repository) ApplyOperation(ctx context.Context, expected, next models.CartridgeStatus, event models.Transaction) (time.Duration, error) {
+func (r *Repository) ApplyOperation(ctx context.Context, expected, next models.CartridgeStatus, expectedRefills int, event models.Transaction) (time.Duration, error) {
 	updates := map[string]any{"status": next}
 	switch event.Type {
 	case models.OperationTypeReceiveFromRefill:
-		updates["total_refills"] = gorm.Expr("total_refills + 1")
+		updates["total_refills"] = gorm.Expr("COALESCE(total_refills, 0) + 1")
 	case models.OperationTypeRetirement:
 		updates["retired_at"] = event.Timestamp
 	}
@@ -20,7 +20,7 @@ func (r *Repository) ApplyOperation(ctx context.Context, expected, next models.C
 	var duration time.Duration
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&models.Cartridge{}).
-			Where("id = ? AND status = ?", event.CartridgeID, expected).
+			Where("id = ? AND status = ? AND COALESCE(total_refills, 0) = ?", event.CartridgeID, expected, expectedRefills).
 			Updates(updates)
 		if result.Error != nil {
 			return result.Error

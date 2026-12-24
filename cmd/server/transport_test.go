@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	"github.com/mioxin/kartg/internal/gateway"
 	"github.com/mioxin/kartg/internal/i18n"
 	"github.com/mioxin/kartg/internal/metrics"
+	"github.com/mioxin/kartg/internal/models"
 	repository "github.com/mioxin/kartg/internal/repository/gorm"
 	"github.com/mioxin/kartg/internal/service"
 	"github.com/stretchr/testify/require"
@@ -27,7 +31,30 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-func TestTransportCartridgeLifecycle(t *testing.T) {
+type transportUsers struct {
+	service.UserRepository
+	failList atomic.Bool
+}
+
+const listFailure = "synthetic storage detail"
+
+func (r *transportUsers) ListUsers(ctx context.Context) ([]models.User, error) {
+	if r.failList.Load() {
+		return nil, errors.New(listFailure)
+	}
+	return r.UserRepository.ListUsers(ctx)
+}
+
+// Revoke sessions between the service read and delete to force a stale version.
+func (r *transportUsers) DeleteUser(ctx context.Context, user models.User) error {
+	if err := r.RevokeSessions(ctx, user.ID); err != nil {
+		return err
+	}
+	return r.UserRepository.DeleteUser(ctx, user)
+}
+
+func TestTransport(t *testing.T) {
+	t.Setenv("KARTG_ENV", "production")
 	require.NoError(t, i18n.InitLocalizer())
 	cfg := &Config{DBPath: filepath.Join(t.TempDir(), "transport.db"), JWTSecret: strings.Repeat("x", 32)}
 	m := metrics.NewMetrics()
@@ -40,7 +67,9 @@ func TestTransportCartridgeLifecycle(t *testing.T) {
 
 	unary, stream := grpcInterceptors(cfg, repo, m)
 	server := grpc.NewServer(grpc.ChainUnaryInterceptor(unary...), grpc.ChainStreamInterceptor(stream...))
-	proto.RegisterAuthServiceServer(server, service.NewAuthServiceServer(service.AuthConfig{Users: repo, JWTSecret: cfg.JWTSecret, TokenHours: 1}))
+	authRepo := &transportUsers{UserRepository: repo}
+	proto.RegisterAuthServiceServer(server, service.NewAuthServiceServer(service.AuthConfig{Users: authRepo, JWTSecret: cfg.JWTSecret, TokenHours: 1}))
+	proto.RegisterAnalyticsServiceServer(server, service.NewAnalyticsServiceServer(repo, m))
 	proto.RegisterCartridgeServiceServer(server, service.NewCartridgeServiceServer(repo, m))
 	proto.RegisterOperationServiceServer(server, service.NewOperationServiceServer(repo, "", "", m))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -61,8 +90,7 @@ func TestTransportCartridgeLifecycle(t *testing.T) {
 	httpServer := httptest.NewServer(gw)
 	t.Cleanup(httpServer.Close)
 
-	var token string
-	rest := func(method, path, body string, want int) []byte {
+	request := func(t *testing.T, token, method, path, body string, want int) []byte {
 		t.Helper()
 		req, err := http.NewRequestWithContext(ctx, method, httpServer.URL+proto.APIPrefix+path, strings.NewReader(body))
 		require.NoError(t, err)
@@ -84,35 +112,125 @@ func TestTransportCartridgeLifecycle(t *testing.T) {
 	get := &proto.GetCartridgeRequest{Id: "A"}
 	_, err = carts.GetCartridge(ctx, get)
 	require.Equal(t, codes.Unauthenticated, status.Code(err))
-	rest(http.MethodGet, "/cartridges/A", "", http.StatusUnauthorized)
+	request(t, "", http.MethodGet, "/cartridges/A", "", http.StatusUnauthorized)
 	var login struct{ Token string }
-	require.NoError(t, json.Unmarshal(rest(http.MethodPost, "/auth/login", `{"username":"admin","password":"`+password+`"}`, http.StatusOK), &login))
+	require.NoError(t, json.Unmarshal(request(t, "", http.MethodPost, "/auth/login", `{"username":"admin","password":"`+password+`"}`, http.StatusOK), &login))
 	require.NotEmpty(t, login.Token)
-	token = login.Token
+	token := login.Token
 	auth := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
-	rest(http.MethodPost, "/cartridges", `{"id":"A","model":"HP"}`, http.StatusOK)
-	cart, err := carts.GetCartridge(auth, get)
-	require.NoError(t, err)
-	require.Equal(t, "HP", cart.Model)
-	require.Equal(t, proto.CartridgeStatus_CARTRIDGE_STATUS_IN_USE, cart.Status)
+	t.Run("Users", func(t *testing.T) {
+		client := proto.NewAuthServiceClient(conn)
+		admin, err := repo.UserByName(ctx, "admin")
+		require.NoError(t, err)
+		const path = "/admin/users"
+		checkError := func(err error, code codes.Code, key string, data []byte) {
+			t.Helper()
+			require.Equal(t, code, status.Code(err))
+			require.Equal(t, key, status.Convert(err).Message())
+			var body struct {
+				Code    int32
+				Message string
+			}
+			require.NoError(t, json.Unmarshal(data, &body))
+			require.Equal(t, int32(code), body.Code)
+			require.Equal(t, key, body.Message)
+		}
+		_, err = client.ListUsers(ctx, &proto.ListUsersRequest{})
+		checkError(err, codes.Unauthenticated, "auth.token_missing", request(t, "", http.MethodGet, path, "", http.StatusUnauthorized))
+		for _, role := range []string{models.RoleUser, models.RoleAnalyst} {
+			user := models.User{Username: "test_" + role, Role: role, Password: admin.Password}
+			require.NoError(t, repo.CreateUser(ctx, &user))
+			session, err := client.Login(ctx, &proto.LoginRequest{Username: user.Username, Password: password})
+			require.NoError(t, err)
+			actor := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+session.Token)
+			_, err = client.ListUsers(actor, &proto.ListUsersRequest{})
+			checkError(err, codes.PermissionDenied, "auth.permission_denied_admin", request(t, session.Token, http.MethodGet, path, "", http.StatusForbidden))
+			if role == models.RoleUser {
+				require.NoError(t, repo.SetUserDisabled(ctx, user, true))
+			} else {
+				require.NoError(t, repo.DeleteUser(ctx, user))
+			}
+			_, err = client.ListUsers(actor, &proto.ListUsersRequest{})
+			checkError(err, codes.Unauthenticated, "auth.invalid_token", request(t, session.Token, http.MethodGet, path, "", http.StatusUnauthorized))
+		}
+		list, err := client.ListUsers(auth, &proto.ListUsersRequest{})
+		require.NoError(t, err)
+		require.Len(t, list.Users, 2)
+		require.Equal(t, "admin", list.Users[0].Username)
+		target := list.Users[1]
+		require.Equal(t, "test_user", target.Username)
+		require.True(t, target.Disabled)
+		data := request(t, token, http.MethodGet, path, "", http.StatusOK)
+		var users struct {
+			Users []struct {
+				Username string
+				Disabled bool
+			}
+		}
+		require.NoError(t, json.Unmarshal(data, &users))
+		require.Len(t, users.Users, 2)
+		require.Equal(t, "admin", users.Users[0].Username)
+		require.Equal(t, target.Username, users.Users[1].Username)
+		require.True(t, users.Users[1].Disabled)
+		for _, secret := range []string{password, admin.Password} {
+			require.NotContains(t, string(data), secret)
+			require.NotContains(t, list.String(), secret)
+		}
+		_, err = client.DeleteManagedUser(auth, &proto.DeleteManagedUserRequest{Id: target.Id})
+		checkError(err, codes.Aborted, "auth.account_changed", request(t, token, http.MethodDelete, fmt.Sprintf("%s/%d", path, target.Id), "", http.StatusConflict))
 
-	ops := proto.NewOperationServiceClient(conn)
-	send := &proto.SendToRefillRequest{CartridgeId: "A"}
-	_, err = ops.SendToRefill(auth, send)
-	require.NoError(t, err)
-	var stored struct{ ID, Status string }
-	require.NoError(t, json.Unmarshal(rest(http.MethodGet, "/cartridges/A", "", http.StatusOK), &stored))
-	require.Equal(t, "A", stored.ID)
-	require.Equal(t, proto.CartridgeStatus_CARTRIDGE_STATUS_REFILLING.String(), stored.Status)
-	_, err = ops.SendToRefill(auth, send)
-	require.Equal(t, codes.FailedPrecondition, status.Code(err))
-	rest(http.MethodPost, "/operations/send-to-refill", `{"cartridgeId":"A"}`, http.StatusBadRequest)
-	rest(http.MethodPost, "/operations/receive-from-refill", `{"cartridgeId":"A"}`, http.StatusOK)
-	cart, err = carts.GetCartridge(auth, get)
-	require.NoError(t, err)
-	require.Equal(t, proto.CartridgeStatus_CARTRIDGE_STATUS_IN_USE, cart.Status)
-	require.EqualValues(t, 1, cart.TotalRefills)
-	history, err := ops.GetCartridgeHistory(auth, &proto.GetCartridgeHistoryRequest{CartridgeId: "A"})
-	require.NoError(t, err)
-	require.Len(t, history.Transactions, 3)
+		authRepo.failList.Store(true)
+		defer authRepo.failList.Store(false)
+		_, err = client.ListUsers(auth, &proto.ListUsersRequest{})
+		data = request(t, token, http.MethodGet, path, "", http.StatusInternalServerError)
+		checkError(err, codes.Internal, "error_internal", data)
+		require.NotContains(t, status.Convert(err).Proto().String(), listFailure)
+		require.NotContains(t, string(data), listFailure)
+	})
+
+	t.Run("EndOfDay", func(t *testing.T) {
+		midnight := time.Date(2024, time.March, 1, 0, 0, 0, 0, time.UTC)
+		for id, at := range map[string]time.Time{"last-refill": midnight.Add(-time.Nanosecond), "next-refill": midnight} {
+			require.NoError(t, db.WithContext(ctx).Create(&models.Cartridge{ID: id, Model: "HP", Status: models.CartridgeStatusInUse, TotalRefills: 1, CreatedAt: at}).Error)
+			require.NoError(t, db.WithContext(ctx).Create(&models.Transaction{ID: id, CartridgeID: id, Sequence: 1, Type: models.OperationTypeReceiveFromRefill, Timestamp: at}).Error)
+		}
+		data := request(t, token, http.MethodGet, "/export/refills?period_start=2024-02-29&period_end=2024-02-29", "", http.StatusOK)
+		require.Contains(t, string(data), "last-refill")
+		require.NotContains(t, string(data), "next-refill")
+
+		data = request(t, token, http.MethodGet, "/export/refills?period_start=2024-03-01&period_end=2024-02-29", "", http.StatusOK)
+		require.Equal(t, "Период;Статус\nза период 2024-03-01 - 2024-02-29;данных нет\n", string(data))
+	})
+
+	t.Run("CartridgeLifecycle", func(t *testing.T) {
+		rest := func(method, path, body string, want int) []byte {
+			t.Helper()
+			return request(t, token, method, path, body, want)
+		}
+		rest(http.MethodPost, "/cartridges", `{"id":"A","model":"HP"}`, http.StatusOK)
+		cart, err := carts.GetCartridge(auth, get)
+		require.NoError(t, err)
+		require.Equal(t, "HP", cart.Model)
+		require.Equal(t, proto.CartridgeStatus_CARTRIDGE_STATUS_IN_USE, cart.Status)
+
+		ops := proto.NewOperationServiceClient(conn)
+		send := &proto.SendToRefillRequest{CartridgeId: "A"}
+		_, err = ops.SendToRefill(auth, send)
+		require.NoError(t, err)
+		var stored struct{ ID, Status string }
+		require.NoError(t, json.Unmarshal(rest(http.MethodGet, "/cartridges/A", "", http.StatusOK), &stored))
+		require.Equal(t, "A", stored.ID)
+		require.Equal(t, proto.CartridgeStatus_CARTRIDGE_STATUS_REFILLING.String(), stored.Status)
+		_, err = ops.SendToRefill(auth, send)
+		require.Equal(t, codes.FailedPrecondition, status.Code(err))
+		rest(http.MethodPost, "/operations/send-to-refill", `{"cartridgeId":"A"}`, http.StatusBadRequest)
+		rest(http.MethodPost, "/operations/receive-from-refill", `{"cartridgeId":"A"}`, http.StatusOK)
+		cart, err = carts.GetCartridge(auth, get)
+		require.NoError(t, err)
+		require.Equal(t, proto.CartridgeStatus_CARTRIDGE_STATUS_IN_USE, cart.Status)
+		require.EqualValues(t, 1, cart.TotalRefills)
+		history, err := ops.GetCartridgeHistory(auth, &proto.GetCartridgeHistoryRequest{CartridgeId: "A"})
+		require.NoError(t, err)
+		require.Len(t, history.Transactions, 3)
+	})
 }

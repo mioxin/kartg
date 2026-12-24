@@ -24,7 +24,7 @@ func (r *operationStub) FindByID(_ context.Context, id string) (*models.Cartridg
 	return &models.Cartridge{ID: id, Status: r.state}, nil
 }
 
-func (r *operationStub) ApplyOperation(context.Context, models.CartridgeStatus, models.CartridgeStatus, models.Transaction) (time.Duration, error) {
+func (r *operationStub) ApplyOperation(context.Context, models.CartridgeStatus, models.CartridgeStatus, int, models.Transaction) (time.Duration, error) {
 	r.writes++
 	return time.Hour, r.failure
 }

@@ -50,3 +50,4 @@ package*.json
 .agents
 .copilot
 .golangci.yml
+AGENTS.md

@@ -58,6 +58,7 @@
   "auth.invalid_username_chars": "В имени пользователя разрешены только латинские буквы, цифры и знак подчеркивания",
   "auth.account_changed": "Учетная запись изменилась; обновите список пользователей",
 
+  "error_internal": "Внутренняя ошибка сервера",
   "error.internal": "Внутренняя ошибка сервера",
   "error.invalid_request": "Неверный запрос",
   "error.method_not_allowed": "Метод не разрешён",
@@ -85,11 +86,12 @@
   "error.act_date_failed": "Ошибка при получении даты отправки",
 
   "export.success": "Экспорт выполнен успешно",
-  "export.error": "Ошибка при экспорте: {{.Error}}",
+  "export.error": "Ошибка при экспорте",
   "export.refills.success": "Экспорт статистики заправок выполнен успешно",
   "export.refills.error": "Ошибка при экспорте статистики заправок: {{.Error}}",
   "export.history.error": "Ошибка при экспорте истории картриджа: {{.Error}}",
   "export.header.period": "Период",
+  "export.header.for_period": "за период",
   "export.header.status": "Статус",
   "export.header.no_data": "данных нет",
   "export.header.no": "№ п/п",

@@ -278,7 +278,7 @@ func (s *OperationServiceServer) SendToRefill(ctx context.Context, req *proto.Se
 	}
 
 	now := time.Now().UTC()
-	_, err = s.repo.ApplyOperation(ctx, models.CartridgeStatusInUse, models.CartridgeStatusRefilling, models.Transaction{
+	_, err = s.repo.ApplyOperation(ctx, models.CartridgeStatusInUse, models.CartridgeStatusRefilling, cartridge.TotalRefills, models.Transaction{
 		CartridgeID: cartridge.ID, Type: models.OperationTypeSendToRefill, Timestamp: now, Comment: req.Comment,
 	})
 	if errors.Is(err, models.ErrConflict) {
@@ -322,7 +322,7 @@ func (s *OperationServiceServer) ReceiveFromRefill(ctx context.Context, req *pro
 	}
 
 	now := time.Now().UTC()
-	duration, err := s.repo.ApplyOperation(ctx, cartridge.Status, models.CartridgeStatusInUse, models.Transaction{
+	duration, err := s.repo.ApplyOperation(ctx, cartridge.Status, models.CartridgeStatusInUse, cartridge.TotalRefills, models.Transaction{
 		CartridgeID: cartridge.ID, Type: models.OperationTypeReceiveFromRefill, Timestamp: now, Comment: req.Comment,
 	})
 	if errors.Is(err, models.ErrConflict) {
@@ -375,12 +375,14 @@ func (s *OperationServiceServer) RetireCartridge(ctx context.Context, req *proto
 
 	// Проверяем валидность перехода
 	if err := cartridge.CanRetire(); err != nil {
-		s.metrics.RecordCartridgeOperation(metrics.OperationRetirement, metrics.OpStatusFailed)
+		if cartridge.Status == models.CartridgeStatusRetired {
+			s.metrics.RecordCartridgeOperation(metrics.OperationRetirement, metrics.OpStatusFailed)
+		}
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 
 	now := time.Now().UTC()
-	_, err = s.repo.ApplyOperation(ctx, cartridge.Status, models.CartridgeStatusRetired, models.Transaction{
+	_, err = s.repo.ApplyOperation(ctx, cartridge.Status, models.CartridgeStatusRetired, cartridge.TotalRefills, models.Transaction{
 		CartridgeID: cartridge.ID, Type: models.OperationTypeRetirement, Timestamp: now, Comment: req.Comment,
 	})
 	if errors.Is(err, models.ErrConflict) {
@@ -642,7 +644,7 @@ func (s *AnalyticsServiceServer) exportRefillsCSV(ctx context.Context, _ []model
 		if err := writeCSVHeader(writer, []string{period, status}); err != nil {
 			return []byte{}
 		}
-		if err := writeCSVRow(writer, []string{fmt.Sprintf("за период %s - %s", startTime.Format("2006-01-02"), endTime.Format("2006-01-02")), noData}); err != nil {
+		if err := writeCSVRow(writer, []string{fmt.Sprintf("%s %s - %s", i18n.T(ctx, "export.header.for_period", nil), startTime.Format("2006-01-02"), endTime.Format("2006-01-02")), noData}); err != nil {
 			return []byte{}
 		}
 		writer.Flush()
@@ -706,7 +708,7 @@ func (s *AnalyticsServiceServer) exportRefillsTXT(ctx context.Context, transacti
 	}
 
 	if len(transactions) > 0 {
-		fmt.Fprintf(&buf, "Период: %s - %s\n\n",
+		fmt.Fprintf(&buf, "%s: %s - %s\n\n", i18n.T(ctx, "export.header.period", nil),
 			transactions[0].Timestamp.Format("2006-01-02"),
 			transactions[len(transactions)-1].Timestamp.Format("2006-01-02"))
 	}
@@ -835,8 +837,8 @@ func (s *OperationServiceServer) exportHistoryTXT(ctx context.Context, transacti
 
 	for _, t := range transactions {
 		comment := t.Comment
-		if len(comment) > 25 {
-			comment = comment[:25] + "..."
+		if chars := []rune(comment); len(chars) > 25 {
+			comment = string(chars[:25]) + "..."
 		}
 		writeTXTTableRow(&buf, "%-40s %-25s %-25s %s\n", t.ID, string(t.Type), t.Timestamp.Format("2006-01-02 15:04:05"), comment)
 	}
